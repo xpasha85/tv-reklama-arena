@@ -1,0 +1,1322 @@
+(() => {
+  "use strict";
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function createLucideIcon(paths, extraClass = "") {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", extraClass ? `icon ${extraClass}` : "icon");
+    paths.forEach((d) => {
+      if (d.startsWith("circle:")) {
+        const [, cx, cy, r] = d.split(":");
+        const c = document.createElementNS(SVG_NS, "circle");
+        c.setAttribute("cx", cx);
+        c.setAttribute("cy", cy);
+        c.setAttribute("r", r);
+        svg.appendChild(c);
+      } else {
+        const p = document.createElementNS(SVG_NS, "path");
+        p.setAttribute("d", d);
+        svg.appendChild(p);
+      }
+    });
+    return svg;
+  }
+
+  const ICONS = {
+    grip: [
+      "circle:9:5:1", "circle:9:12:1", "circle:9:19:1",
+      "circle:15:5:1", "circle:15:12:1", "circle:15:19:1"
+    ],
+    arrowUp: ["m18 15-6-6-6 6"],
+    arrowDown: ["m6 9 6 6 6-6"],
+    play: ["M6 3 20 12 6 21 6 3Z"],
+    pause: ["M6 4h4v16H6z", "M14 4h4v16h-4z"],
+    close: ["M18 6 6 18", "m6 6 12 12"],
+    checkCircle: ["circle:12:12:10", "m9 12 2 2 4-4"],
+    alertCircle: ["circle:12:12:10", "M12 8v4", "M12 16h.01"],
+    infoCircle: ["circle:12:12:10", "M12 16v-4", "M12 8h.01"],
+    folderOpen: [
+      "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
+    ]
+  };
+
+  const state = {
+    theme: "system",
+    settings: null,
+    presets: [],
+    sourcePath: "",
+    isDir: true,
+    files: [],
+    activeIndex: -1,
+    previewTime: 0,
+    previewMode: "frame", // "frame" | "clip"
+    previewAbort: null,
+    previewTimer: null,
+    configSaveTimer: null,
+    previewObjectURL: null,
+    jobRunning: false,
+    dragIndex: -1,
+    activeSort: null, // "name" | "date" | "duration" | "size" | null
+    sortDir: {},      // { [key]: true (asc) | false (desc) }
+    railTab: "look",  // "look" | "output"
+    queueCollapsed: false,
+    lastOutputPath: ""
+  };
+
+  const els = {
+    themeMeta: document.querySelector('meta[name="color-scheme"]'),
+    themeBtns: document.querySelectorAll(".theme-btn"),
+    pickFolderBtn: document.getElementById("pickFolderBtn"),
+    pickFileBtn: document.getElementById("pickFileBtn"),
+    sourcePathInput: document.getElementById("sourcePathInput"),
+    scanBtn: document.getElementById("scanBtn"),
+
+    toastStack: document.getElementById("toastStack"),
+
+    studioMain: document.querySelector(".studio-main"),
+    railBtns: document.querySelectorAll("[data-rail-tab]"),
+    tabLook: document.getElementById("tabLook"),
+    tabOutput: document.getElementById("tabOutput"),
+
+    previewFileName: document.getElementById("previewFileName"),
+    previewMetaText: document.getElementById("previewMetaText"),
+    previewSpinner: document.getElementById("previewSpinner"),
+    renderFrameBtn: document.getElementById("renderFrameBtn"),
+    renderClipBtn: document.getElementById("renderClipBtn"),
+    previewImg: document.getElementById("previewImg"),
+    previewVideo: document.getElementById("previewVideo"),
+    previewEmpty: document.getElementById("previewEmpty"),
+    clipPlayPauseBtn: document.getElementById("clipPlayPauseBtn"),
+    timeSlider: document.getElementById("timeSlider"),
+    timeSliderLabel: document.getElementById("timeSliderLabel"),
+    timeLabel: document.getElementById("timeLabel"),
+
+    presetSelect: document.getElementById("presetSelect"),
+    resetPresetBtn: document.getElementById("resetPresetBtn"),
+    toggleSavePresetBtn: document.getElementById("toggleSavePresetBtn"),
+    presetSavePopover: document.getElementById("presetSavePopover"),
+    presetNameInput: document.getElementById("presetNameInput"),
+    savePresetBtn: document.getElementById("savePresetBtn"),
+    cancelSavePresetBtn: document.getElementById("cancelSavePresetBtn"),
+    deletePresetBtn: document.getElementById("deletePresetBtn"),
+
+    bgModeBtns: document.querySelectorAll("[data-bg-mode]"),
+    colorControls: document.getElementById("colorControls"),
+    ambientControls: document.getElementById("ambientControls"),
+    bgColorInput: document.getElementById("bgColorInput"),
+    bgColorHex: document.getElementById("bgColorHex"),
+    swatches: document.querySelectorAll(".swatch"),
+    eyedropperBtn: document.getElementById("eyedropperBtn"),
+
+    blurInput: document.getElementById("blurInput"),
+    blurVal: document.getElementById("blurVal"),
+    brightnessInput: document.getElementById("brightnessInput"),
+    brightnessVal: document.getElementById("brightnessVal"),
+    saturationInput: document.getElementById("saturationInput"),
+    saturationVal: document.getElementById("saturationVal"),
+
+    featherInput: document.getElementById("featherInput"),
+    featherVal: document.getElementById("featherVal"),
+    positionInput: document.getElementById("positionInput"),
+    positionVal: document.getElementById("positionVal"),
+    posBtns: document.querySelectorAll(".pos-btn"),
+
+    procModeBtns: document.querySelectorAll("[data-proc-mode]"),
+    batchControls: document.getElementById("batchControls"),
+    concatControls: document.getElementById("concatControls"),
+    fadeBatchInput: document.getElementById("fadeBatchInput"),
+    fadeBatchVal: document.getElementById("fadeBatchVal"),
+    xfadeInput: document.getElementById("xfadeInput"),
+    xfadeVal: document.getElementById("xfadeVal"),
+    fadeConcatInput: document.getElementById("fadeConcatInput"),
+    fadeConcatVal: document.getElementById("fadeConcatVal"),
+    outputNameInput: document.getElementById("outputNameInput"),
+
+    outputDirInput: document.getElementById("outputDirInput"),
+    pickOutputDirBtn: document.getElementById("pickOutputDirBtn"),
+    clearOutputDirBtn: document.getElementById("clearOutputDirBtn"),
+    muteInput: document.getElementById("muteInput"),
+    overwriteInput: document.getElementById("overwriteInput"),
+
+    singleFileBar: document.getElementById("singleFileBar"),
+    singleFileName: document.getElementById("singleFileName"),
+    singleFileMeta: document.getElementById("singleFileMeta"),
+    singleFileSizes: document.getElementById("singleFileSizes"),
+    singleFileStatus: document.getElementById("singleFileStatus"),
+    singleFileDest: document.getElementById("singleFileDest"),
+
+    queuePanel: document.getElementById("queuePanel"),
+    queueTitle: document.getElementById("queueTitle"),
+    selectionActions: document.getElementById("selectionActions"),
+    sortActions: document.getElementById("sortActions"),
+    selectAllBtn: document.getElementById("selectAllBtn"),
+    selectNoneBtn: document.getElementById("selectNoneBtn"),
+    invertSelectionBtn: document.getElementById("invertSelectionBtn"),
+    sortBtns: document.querySelectorAll(".sort-btn"),
+    shuffleBtn: document.getElementById("shuffleBtn"),
+    toggleQueueBtn: document.getElementById("toggleQueueBtn"),
+    tableWrapper: document.getElementById("tableWrapper"),
+    filesTbody: document.getElementById("filesTbody"),
+
+    selectionSummary: document.getElementById("selectionSummary"),
+    jobProgressText: document.getElementById("jobProgressText"),
+    overallProgress: document.getElementById("overallProgress"),
+    startJobBtn: document.getElementById("startJobBtn"),
+    startJobLabel: document.getElementById("startJobLabel"),
+    revealOutputBtn: document.getElementById("revealOutputBtn"),
+    cancelJobBtn: document.getElementById("cancelJobBtn")
+  };
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+      ...opts
+    });
+    if (!res.ok) {
+      let msg = res.statusText;
+      try {
+        const data = await res.json();
+        if (data && data.error) msg = data.error;
+      } catch (_) {}
+      throw new Error(msg || `HTTP ${res.status}`);
+    }
+    return res.json();
+  }
+
+  function showBanner(msg, kind = "info", action = null) {
+    if (!msg) return;
+    const toast = document.createElement("div");
+    toast.className = `toast ${kind}`;
+
+    const body = document.createElement("div");
+    body.className = "toast-body";
+    const statusIcon = kind === "success" ? ICONS.checkCircle : kind === "error" ? ICONS.alertCircle : ICONS.infoCircle;
+    body.appendChild(createLucideIcon(statusIcon, "toast-icon"));
+
+    const text = document.createElement("span");
+    text.textContent = msg;
+    body.appendChild(text);
+    toast.appendChild(body);
+
+    const actions = document.createElement("div");
+    actions.className = "toast-actions";
+
+    if (action && action.label && action.onClick) {
+      const actBtn = document.createElement("button");
+      actBtn.type = "button";
+      actBtn.className = "btn btn-xs btn-secondary";
+      if (action.icon) {
+        actBtn.appendChild(createLucideIcon(action.icon, "icon-xs"));
+      }
+      const sp = document.createElement("span");
+      sp.textContent = action.label;
+      actBtn.appendChild(sp);
+      actBtn.addEventListener("click", () => {
+        action.onClick();
+      });
+      actions.appendChild(actBtn);
+    }
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn-icon btn-icon-xs";
+    closeBtn.setAttribute("aria-label", "Закрыть");
+    closeBtn.appendChild(createLucideIcon(ICONS.close, "icon-xs"));
+    const removeToast = () => toast.remove();
+    closeBtn.addEventListener("click", removeToast);
+    actions.appendChild(closeBtn);
+
+    toast.appendChild(actions);
+    els.toastStack.appendChild(toast);
+
+    const ttl = kind === "error" ? 7000 : action ? 9000 : 3800;
+    setTimeout(removeToast, ttl);
+  }
+
+  async function revealPath(targetPath) {
+    if (!targetPath) return;
+    try {
+      await api("/api/reveal", {
+        method: "POST",
+        body: JSON.stringify({ path: targetPath })
+      });
+    } catch (err) {
+      showBanner(err.message, "error");
+    }
+  }
+
+  function applyTheme(theme, persist = false) {
+    state.theme = theme || "system";
+    const metaVal = state.theme === "light" || state.theme === "dark" ? state.theme : "light dark";
+    els.themeMeta.content = metaVal;
+    try {
+      if (state.theme === "light" || state.theme === "dark") {
+        localStorage.setItem("arena-theme", state.theme);
+      } else {
+        localStorage.removeItem("arena-theme");
+      }
+    } catch (_) {}
+    els.themeBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.themeOpt === state.theme);
+    });
+    if (persist) scheduleConfigSave();
+  }
+
+  function switchRailTab(tab) {
+    state.railTab = tab;
+    els.railBtns.forEach((btn) => {
+      const active = btn.dataset.railTab === tab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    els.tabLook.hidden = tab !== "look";
+    els.tabOutput.hidden = tab !== "output";
+  }
+
+  function syncPreviewModeUI() {
+    const isFrame = state.previewMode === "frame";
+    els.renderFrameBtn.classList.toggle("active", isFrame);
+    els.renderClipBtn.classList.toggle("active", !isFrame);
+    els.timeSliderLabel.textContent = isFrame ? "Момент кадра" : "Старт превью";
+    els.clipPlayPauseBtn.hidden = isFrame || state.activeIndex < 0;
+    syncClipPlayPauseIcon();
+  }
+
+  function syncClipPlayPauseIcon() {
+    const paused = els.previewVideo.paused;
+    els.clipPlayPauseBtn.innerHTML = "";
+    els.clipPlayPauseBtn.appendChild(createLucideIcon(paused ? ICONS.play : ICONS.pause, "icon-xs"));
+    els.clipPlayPauseBtn.title = paused ? "Воспроизвести" : "Пауза";
+  }
+
+  function renderPresetsSelect() {
+    const sel = els.presetSelect;
+    const prev = sel.value;
+    sel.innerHTML = "";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Пресет…";
+    sel.appendChild(placeholder);
+
+    state.presets.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.name;
+      opt.textContent = p.builtin ? p.name : `${p.name} ★`;
+      sel.appendChild(opt);
+    });
+
+    if (state.presets.some((p) => p.name === prev)) {
+      sel.value = prev;
+    }
+    updateDeletePresetBtn();
+  }
+
+  function settingsMatchPreset(s, p) {
+    if (!s || !p || !p.settings) return false;
+    const ps = p.settings;
+    return (
+      s.bgMode === ps.bgMode &&
+      String(s.bgColor).toLowerCase() === String(ps.bgColor).toLowerCase() &&
+      Number(s.featherPx) === Number(ps.featherPx) &&
+      Number(s.blur) === Number(ps.blur) &&
+      Number(s.brightness) === Number(ps.brightness) &&
+      Number(s.saturation) === Number(ps.saturation) &&
+      Number(s.position) === Number(ps.position) &&
+      s.mode === ps.mode &&
+      Number(s.fadeSec) === Number(ps.fadeSec) &&
+      Number(s.xfadeSec) === Number(ps.xfadeSec) &&
+      Boolean(s.mute) === Boolean(ps.mute)
+    );
+  }
+
+  function updatePresetButtons() {
+    const name = els.presetSelect.value;
+    const found = state.presets.find((p) => p.name === name);
+    els.deletePresetBtn.disabled = !found || found.builtin;
+    els.resetPresetBtn.hidden = !found || settingsMatchPreset(state.settings, found);
+  }
+
+  function updateDeletePresetBtn() {
+    updatePresetButtons();
+  }
+
+  function syncUIFromSettings() {
+    const s = state.settings;
+    if (!s) return;
+
+    els.bgModeBtns.forEach((b) => b.classList.toggle("active", b.dataset.bgMode === s.bgMode));
+    els.colorControls.hidden = s.bgMode !== "color";
+    els.ambientControls.hidden = s.bgMode !== "ambient";
+
+    els.bgColorInput.value = s.bgColor;
+    els.bgColorHex.textContent = s.bgColor.toUpperCase();
+    els.swatches.forEach((sw) => sw.classList.toggle("active", sw.dataset.color.toLowerCase() === s.bgColor.toLowerCase()));
+
+    els.blurInput.value = s.blur;
+    els.blurVal.textContent = String(s.blur);
+    els.brightnessInput.value = s.brightness;
+    els.brightnessVal.textContent = `${s.brightness}%`;
+    els.saturationInput.value = s.saturation;
+    els.saturationVal.textContent = `${s.saturation}%`;
+
+    els.featherInput.value = s.featherPx;
+    els.featherVal.textContent = `${s.featherPx} px`;
+
+    els.positionInput.value = s.position;
+    els.positionVal.textContent = `${s.position}%`;
+    els.posBtns.forEach((b) => b.classList.toggle("active", Number(b.dataset.pos) === Number(s.position)));
+
+    els.procModeBtns.forEach((b) => b.classList.toggle("active", b.dataset.procMode === s.mode));
+    els.batchControls.hidden = s.mode !== "batch";
+    els.concatControls.hidden = s.mode !== "concat";
+
+    els.fadeBatchInput.value = s.fadeSec;
+    els.fadeBatchVal.textContent = `${Number(s.fadeSec).toFixed(1)} с`;
+    els.fadeConcatInput.value = s.fadeSec;
+    els.fadeConcatVal.textContent = `${Number(s.fadeSec).toFixed(1)} с`;
+    els.xfadeInput.value = s.xfadeSec;
+    els.xfadeVal.textContent = `${Number(s.xfadeSec).toFixed(1)} с`;
+    els.outputNameInput.value = s.outputName;
+    els.outputDirInput.value = s.outputDir;
+
+    els.muteInput.checked = Boolean(s.mute);
+    els.overwriteInput.checked = Boolean(s.overwrite);
+
+    els.startJobLabel.textContent = s.mode === "concat" ? "Склеить в один файл" : "Конвертировать";
+    updatePresetButtons();
+    updateSingleFileBar();
+  }
+
+  function scheduleConfigSave() {
+    clearTimeout(state.configSaveTimer);
+    state.configSaveTimer = setTimeout(async () => {
+      if (!state.settings) return;
+      try {
+        await api("/api/config", {
+          method: "PUT",
+          body: JSON.stringify({ theme: state.theme, settings: state.settings })
+        });
+      } catch (_) {}
+    }, 350);
+  }
+
+  function onSettingsChanged(rerenderPreview = true) {
+    syncUIFromSettings();
+    scheduleConfigSave();
+    if (rerenderPreview && state.activeIndex >= 0) {
+      schedulePreview();
+    }
+  }
+
+  function schedulePreview() {
+    clearTimeout(state.previewTimer);
+    state.previewTimer = setTimeout(() => {
+      if (state.previewMode === "clip") {
+        requestPreviewClip();
+      } else {
+        requestPreviewFrame();
+      }
+    }, 300);
+  }
+
+  async function requestPreviewFrame() {
+    const file = state.files[state.activeIndex];
+    if (!file || !state.settings) return;
+
+    if (state.previewAbort) {
+      state.previewAbort.abort();
+    }
+    const ctrl = new AbortController();
+    state.previewAbort = ctrl;
+    state.previewMode = "frame";
+    syncPreviewModeUI();
+    els.previewSpinner.hidden = false;
+
+    try {
+      const res = await fetch("/api/preview/frame", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          path: file.path,
+          time: state.previewTime,
+          settings: state.settings
+        })
+      });
+      if (!res.ok) {
+        if (res.status === 499) return;
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Ошибка превью (${res.status})`);
+      }
+      const blob = await res.blob();
+      if (state.previewObjectURL) {
+        URL.revokeObjectURL(state.previewObjectURL);
+      }
+      state.previewObjectURL = URL.createObjectURL(blob);
+      els.previewVideo.pause();
+      els.previewVideo.hidden = true;
+      els.previewVideo.removeAttribute("src");
+      els.previewImg.src = state.previewObjectURL;
+      els.previewImg.hidden = false;
+      els.previewEmpty.hidden = true;
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        showBanner(err.message, "error");
+      }
+    } finally {
+      if (state.previewAbort === ctrl) {
+        els.previewSpinner.hidden = true;
+      }
+    }
+  }
+
+  async function requestPreviewClip() {
+    const file = state.files[state.activeIndex];
+    if (!file || !state.settings) return;
+
+    if (state.previewAbort) {
+      state.previewAbort.abort();
+    }
+    const ctrl = new AbortController();
+    state.previewAbort = ctrl;
+    state.previewMode = "clip";
+    syncPreviewModeUI();
+    els.previewSpinner.hidden = false;
+
+    try {
+      const res = await fetch("/api/preview/clip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          path: file.path,
+          time: state.previewTime,
+          settings: state.settings
+        })
+      });
+      if (!res.ok) {
+        if (res.status === 499) return;
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Ошибка видео-превью (${res.status})`);
+      }
+      const data = await res.json();
+      els.previewImg.hidden = true;
+      els.previewEmpty.hidden = true;
+      els.previewVideo.src = data.url;
+      els.previewVideo.hidden = false;
+      els.previewVideo.play().catch(() => {});
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        showBanner(err.message, "error");
+      }
+    } finally {
+      if (state.previewAbort === ctrl) {
+        els.previewSpinner.hidden = true;
+      }
+    }
+  }
+
+  function updateTimeDisplay(file) {
+    const cur = formatTime(state.previewTime);
+    const total = file ? formatTime(file.duration) : "00:00.0";
+    els.timeLabel.textContent = `${cur} / ${total}`;
+  }
+
+  function selectActiveFile(index) {
+    if (index < 0 || index >= state.files.length) {
+      state.activeIndex = -1;
+      els.previewFileName.textContent = "Выберите файл или папку";
+      els.previewMetaText.textContent = "";
+      els.timeSlider.disabled = true;
+      els.renderFrameBtn.disabled = true;
+      els.renderClipBtn.disabled = true;
+      els.previewImg.hidden = true;
+      els.previewVideo.hidden = true;
+      els.previewEmpty.hidden = false;
+      els.timeLabel.textContent = "00:00.0";
+      renderFilesView();
+      return;
+    }
+
+    state.activeIndex = index;
+    const f = state.files[index];
+    const maxT = Math.max(0.1, Number((f.duration - 0.1).toFixed(1)));
+    els.timeSlider.max = String(maxT);
+    state.previewTime = Math.min(state.previewTime, maxT);
+    if (state.previewTime === 0 && f.duration > 2) {
+      state.previewTime = Number(Math.min(2.0, f.duration * 0.25).toFixed(1));
+    }
+    els.timeSlider.value = String(state.previewTime);
+    updateTimeDisplay(f);
+    els.timeSlider.disabled = false;
+    els.renderFrameBtn.disabled = false;
+    els.renderClipBtn.disabled = false;
+    els.previewFileName.textContent = f.name;
+    els.previewMetaText.textContent = `${f.width}×${f.height} · ${Math.round(f.fps)} fps`;
+
+    renderFilesView();
+    if (state.previewMode === "clip") {
+      requestPreviewClip();
+    } else {
+      requestPreviewFrame();
+    }
+  }
+
+  function updateSortButtonsUI() {
+    const labels = { name: "А–Я", date: "Дата", duration: "Длит.", size: "Размер" };
+    els.sortBtns.forEach((btn) => {
+      const key = btn.dataset.sort;
+      const isActive = state.activeSort === key;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
+      btn.textContent = isActive ? `${labels[key]} ${state.sortDir[key] ? "↑" : "↓"}` : labels[key];
+    });
+    const isShuffled = state.activeSort === "shuffle";
+    els.shuffleBtn.classList.toggle("active", isShuffled);
+    els.shuffleBtn.setAttribute("aria-pressed", String(isShuffled));
+  }
+
+  function updateSingleFileBar() {
+    const isSingle = state.files.length === 1;
+    els.studioMain.classList.toggle("mode-single", isSingle);
+    els.singleFileBar.hidden = !isSingle;
+    els.queuePanel.hidden = isSingle;
+
+    if (!isSingle) return;
+    const f = state.files[0];
+    els.singleFileName.textContent = f.name;
+    const audioTag = f.hasAudio ? "звук" : "без звука";
+    els.singleFileMeta.textContent = `${f.width}×${f.height} · ${Math.round(f.fps)} fps · ${formatTime(f.duration)} · ${audioTag}`;
+    const est = formatBytes(f.estimatedBytes);
+    els.singleFileSizes.textContent = f.actualBytes > 0
+      ? `${formatBytes(f.sizeBytes)} → ${formatBytes(f.actualBytes)}`
+      : `${formatBytes(f.sizeBytes)} → ~${est}`;
+    els.singleFileStatus.innerHTML = "";
+    els.singleFileStatus.appendChild(renderStatusBadge(f));
+
+    if (state.settings && state.settings.outputDir) {
+      els.singleFileDest.textContent = `→ ${state.settings.outputDir}`;
+    } else if (state.isDir) {
+      els.singleFileDest.textContent = "→ output/";
+    } else {
+      const base = f.name.replace(/\.[^.]+$/, "");
+      els.singleFileDest.textContent = `→ ${base}_arena.mp4`;
+    }
+  }
+
+  function renderFilesView() {
+    updateSingleFileBar();
+    updateSortButtonsUI();
+
+    const hasMany = state.files.length > 1;
+    els.selectionActions.hidden = !hasMany;
+    els.sortActions.hidden = !hasMany;
+    els.queueTitle.textContent = state.files.length > 0 ? `Очередь (${state.files.length})` : "Файлы";
+
+    const tbody = els.filesTbody;
+    tbody.innerHTML = "";
+
+    if (state.files.length === 0) {
+      const tr = document.createElement("tr");
+      tr.className = "empty-row";
+      const td = document.createElement("td");
+      td.colSpan = 8;
+      td.textContent = "Нажмите «Файл» или «Папка» сверху, чтобы загрузить видео.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      updateSelectionSummary();
+      return;
+    }
+
+    if (state.files.length === 1) {
+      updateSelectionSummary();
+      return;
+    }
+
+    state.files.forEach((f, idx) => {
+      const tr = document.createElement("tr");
+      tr.draggable = !state.jobRunning;
+      tr.dataset.index = String(idx);
+      if (idx === state.activeIndex) {
+        tr.classList.add("active-row");
+      }
+
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest("input, button")) return;
+        selectActiveFile(idx);
+      });
+
+      tr.addEventListener("dragstart", (e) => {
+        if (state.jobRunning) return;
+        state.dragIndex = idx;
+        tr.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+      });
+      tr.addEventListener("dragend", () => {
+        tr.classList.remove("dragging");
+        state.dragIndex = -1;
+        tbody.querySelectorAll(".drag-over").forEach((n) => n.classList.remove("drag-over"));
+      });
+      tr.addEventListener("dragover", (e) => {
+        if (state.dragIndex < 0 || state.dragIndex === idx) return;
+        e.preventDefault();
+        tr.classList.add("drag-over");
+      });
+      tr.addEventListener("dragleave", () => tr.classList.remove("drag-over"));
+      tr.addEventListener("drop", (e) => {
+        e.preventDefault();
+        tr.classList.remove("drag-over");
+        if (state.dragIndex >= 0 && state.dragIndex !== idx) {
+          moveRow(state.dragIndex, idx);
+        }
+      });
+
+      // 1. Grip + checkbox
+      const tdCheck = document.createElement("td");
+      const dragWrap = document.createElement("div");
+      dragWrap.className = "drag-cell";
+      const handle = document.createElement("span");
+      handle.className = "drag-handle";
+      handle.title = "Перетащить для изменения порядка";
+      handle.appendChild(createLucideIcon(ICONS.grip, "icon-xs"));
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = Boolean(f.selected);
+      cb.disabled = state.jobRunning;
+      cb.setAttribute("aria-label", `Выбрать ${f.name}`);
+      cb.addEventListener("change", () => {
+        f.selected = cb.checked;
+        updateSelectionSummary();
+      });
+      dragWrap.append(handle, cb);
+      tdCheck.appendChild(dragWrap);
+
+      // 2. File name
+      const tdName = document.createElement("td");
+      const nameDiv = document.createElement("div");
+      nameDiv.className = "file-name";
+      nameDiv.title = f.path;
+      nameDiv.textContent = f.name;
+      tdName.appendChild(nameDiv);
+
+      // 3. Specs
+      const tdSpecs = document.createElement("td");
+      tdSpecs.className = "mono";
+      const audioTag = f.hasAudio ? "звук" : "без звука";
+      const uwTag = f.isUltrawide ? " · 3:1" : "";
+      tdSpecs.textContent = `${f.width}×${f.height} · ${Math.round(f.fps)} fps · ${audioTag}${uwTag}`;
+
+      // 4. Duration
+      const tdDur = document.createElement("td");
+      tdDur.className = "mono";
+      tdDur.textContent = formatTime(f.duration);
+
+      // 5. Source size
+      const tdSrcSize = document.createElement("td");
+      tdSrcSize.className = "mono";
+      tdSrcSize.textContent = formatBytes(f.sizeBytes);
+
+      // 6. Estimate -> Actual
+      const tdOutSize = document.createElement("td");
+      tdOutSize.className = "mono";
+      const est = formatBytes(f.estimatedBytes);
+      tdOutSize.textContent = f.actualBytes > 0 ? `${est} → ${formatBytes(f.actualBytes)}` : `~${est}`;
+
+      // 7. Status
+      const tdStatus = document.createElement("td");
+      tdStatus.appendChild(renderStatusBadge(f));
+
+      // 8. Order arrows (Lucide)
+      const tdOrder = document.createElement("td");
+      const orderWrap = document.createElement("div");
+      orderWrap.className = "order-btns";
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "btn-icon btn-icon-xs";
+      upBtn.appendChild(createLucideIcon(ICONS.arrowUp, "icon-xs"));
+      upBtn.disabled = state.jobRunning || idx === 0;
+      upBtn.title = "Выше";
+      upBtn.setAttribute("aria-label", `Поднять ${f.name}`);
+      upBtn.addEventListener("click", () => moveRow(idx, idx - 1));
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "btn-icon btn-icon-xs";
+      downBtn.appendChild(createLucideIcon(ICONS.arrowDown, "icon-xs"));
+      downBtn.disabled = state.jobRunning || idx === state.files.length - 1;
+      downBtn.title = "Ниже";
+      downBtn.setAttribute("aria-label", `Опустить ${f.name}`);
+      downBtn.addEventListener("click", () => moveRow(idx, idx + 1));
+
+      orderWrap.append(upBtn, downBtn);
+      tdOrder.appendChild(orderWrap);
+
+      tr.append(tdCheck, tdName, tdSpecs, tdDur, tdSrcSize, tdOutSize, tdStatus, tdOrder);
+      tbody.appendChild(tr);
+    });
+
+    updateSelectionSummary();
+  }
+
+  function renderStatusBadge(f) {
+    const span = document.createElement("span");
+    span.className = "badge";
+    switch (f.status) {
+      case "ready":
+        span.classList.add("badge-ready");
+        span.textContent = "Уже готов";
+        break;
+      case "processing":
+        span.classList.add("badge-accent");
+        span.textContent = `${Math.round(f.progress || 0)}%`;
+        break;
+      case "done":
+        span.classList.add("badge-ready");
+        span.textContent = "Готово";
+        break;
+      case "skipped":
+        span.classList.add("badge-warn");
+        span.textContent = "Пропущен";
+        break;
+      case "error":
+        span.classList.add("badge-err");
+        span.textContent = "Ошибка";
+        span.title = f.errorMsg || "";
+        break;
+      default:
+        span.textContent = "Ожидает";
+    }
+    return span;
+  }
+
+  function moveRow(fromIdx, toIdx) {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= state.files.length || toIdx >= state.files.length) {
+      return;
+    }
+    const activePath = state.files[state.activeIndex]?.path;
+    const [moved] = state.files.splice(fromIdx, 1);
+    state.files.splice(toIdx, 0, moved);
+    // Manual reorder clears active sort highlight
+    state.activeSort = null;
+    if (activePath) {
+      state.activeIndex = state.files.findIndex((f) => f.path === activePath);
+    }
+    renderFilesView();
+  }
+
+  function sortFiles(kind) {
+    const activePath = state.files[state.activeIndex]?.path;
+    const asc = state.activeSort === kind ? !state.sortDir[kind] : true;
+    state.activeSort = kind;
+    state.sortDir[kind] = asc;
+    const mul = asc ? 1 : -1;
+
+    state.files.sort((a, b) => {
+      switch (kind) {
+        case "name":
+          return mul * a.name.localeCompare(b.name, "ru", { sensitivity: "base" });
+        case "date":
+          return mul * (a.modTime - b.modTime);
+        case "duration":
+          return mul * (a.duration - b.duration);
+        case "size":
+          return mul * (a.sizeBytes - b.sizeBytes);
+        default:
+          return 0;
+      }
+    });
+
+    if (activePath) {
+      state.activeIndex = state.files.findIndex((f) => f.path === activePath);
+    }
+    renderFilesView();
+  }
+
+  function shuffleFiles() {
+    const activePath = state.files[state.activeIndex]?.path;
+    const prevOrder = state.files.map((f) => f.path).join("|");
+    for (let attempt = 0; attempt < 6; attempt++) {
+      for (let i = state.files.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.files[i], state.files[j]] = [state.files[j], state.files[i]];
+      }
+      if (state.files.length < 2 || state.files.map((f) => f.path).join("|") !== prevOrder) {
+        break;
+      }
+    }
+    state.activeSort = "shuffle";
+    if (activePath) {
+      state.activeIndex = state.files.findIndex((f) => f.path === activePath);
+    }
+    els.shuffleBtn.classList.remove("shuffling");
+    void els.shuffleBtn.offsetWidth;
+    els.shuffleBtn.classList.add("shuffling");
+    renderFilesView();
+  }
+
+  function updateSelectionSummary() {
+    const selected = state.files.filter((f) => f.selected);
+    const totalDur = selected.reduce((acc, f) => acc + f.duration, 0);
+    if (state.files.length === 0) {
+      els.selectionSummary.textContent = "Файлов нет";
+    } else if (state.files.length === 1) {
+      els.selectionSummary.textContent = selected.length === 1
+        ? `1 файл · ${formatTime(totalDur)}`
+        : "Файл уже готов (пропущен)";
+    } else {
+      els.selectionSummary.textContent = `Выбрано: ${selected.length} из ${state.files.length} · ${formatTime(totalDur)}`;
+    }
+    els.startJobBtn.disabled = state.jobRunning || selected.length === 0;
+    els.cancelJobBtn.disabled = !state.jobRunning;
+  }
+
+  async function scanPath(path) {
+    if (!path || !path.trim()) return;
+    showBanner("");
+    els.scanBtn.disabled = true;
+    try {
+      const data = await api("/api/scan", {
+        method: "POST",
+        body: JSON.stringify({ path: path.trim() })
+      });
+      state.sourcePath = data.path;
+      state.isDir = Boolean(data.isDir);
+      state.activeSort = null;
+      els.sourcePathInput.value = data.path;
+      state.files = (data.files || []).map((f) => ({ ...f, actualBytes: 0, progress: 0 }));
+      if (state.files.length > 0) {
+        const firstPending = state.files.findIndex((f) => f.selected);
+        selectActiveFile(firstPending >= 0 ? firstPending : 0);
+      } else {
+        selectActiveFile(-1);
+        showBanner("В выбранной папке не найдено поддерживаемых видеофайлов.", "info");
+      }
+    } catch (err) {
+      showBanner(err.message, "error");
+    } finally {
+      els.scanBtn.disabled = false;
+    }
+  }
+
+  async function startJob() {
+    const selected = state.files.filter((f) => f.selected);
+    if (selected.length === 0 || !state.settings) return;
+
+    showBanner("");
+    state.jobRunning = true;
+    els.overallProgress.value = 0;
+    els.jobProgressText.textContent = "0%";
+    selected.forEach((f) => {
+      f.status = "pending";
+      f.progress = 0;
+      f.errorMsg = "";
+    });
+    renderFilesView();
+
+    try {
+      await api("/api/jobs/start", {
+        method: "POST",
+        body: JSON.stringify({
+          sourcePath: state.sourcePath,
+          isDir: state.isDir,
+          files: selected,
+          settings: state.settings
+        })
+      });
+    } catch (err) {
+      state.jobRunning = false;
+      renderFilesView();
+      showBanner(err.message, "error");
+    }
+  }
+
+  function connectSSE() {
+    const es = new EventSource("/api/events");
+    es.onmessage = (e) => {
+      if (!e.data) return;
+      let ev;
+      try {
+        ev = JSON.parse(e.data);
+      } catch (_) {
+        return;
+      }
+
+      if (typeof ev.overallPct === "number") {
+        const pct = Math.max(0, Math.min(100, ev.overallPct));
+        els.overallProgress.value = pct;
+        els.jobProgressText.textContent = `${Math.round(pct)}%`;
+      }
+
+      if (ev.path) {
+        const row = state.files.find((f) => f.path === ev.path);
+        if (row) {
+          if (ev.type === "file_progress") {
+            row.status = "processing";
+            row.progress = ev.filePct || 0;
+          } else if (ev.type === "file_done") {
+            row.status = ev.status || "done";
+            row.progress = 100;
+            if (ev.actualBytes > 0) row.actualBytes = ev.actualBytes;
+            if (ev.message) row.errorMsg = ev.message;
+          }
+          renderFilesView();
+        }
+      }
+
+      if (ev.type === "job_done") {
+        state.jobRunning = false;
+        els.overallProgress.value = 100;
+        els.jobProgressText.textContent = "100%";
+        if (ev.outputPath) {
+          state.lastOutputPath = ev.outputPath;
+          els.revealOutputBtn.hidden = false;
+        }
+        renderFilesView();
+        showBanner(
+          ev.message || "Обработка завершена",
+          "success",
+          state.lastOutputPath
+            ? { label: "Показать файлы", icon: ICONS.folderOpen, onClick: () => revealPath(state.lastOutputPath) }
+            : null
+        );
+      } else if (ev.type === "job_error") {
+        state.jobRunning = false;
+        renderFilesView();
+        showBanner(ev.message || "Ошибка обработки", "error");
+      } else if (ev.type === "job_cancelled") {
+        state.jobRunning = false;
+        renderFilesView();
+        showBanner("Обработка отменена", "info");
+      }
+    };
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const mins = Math.floor(s / 60);
+    const rem = (s % 60).toFixed(1).padStart(4, "0");
+    return `${String(mins).padStart(2, "0")}:${rem}`;
+  }
+
+  function formatBytes(bytes) {
+    const b = Number(bytes) || 0;
+    if (b <= 0) return "0 Б";
+    const units = ["Б", "КБ", "МБ", "ГБ"];
+    let i = 0;
+    let val = b;
+    while (val >= 1024 && i < units.length - 1) {
+      val /= 1024;
+      i++;
+    }
+    return `${val >= 10 || i === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[i]}`;
+  }
+
+  function bindEvents() {
+    els.themeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themeOpt, true));
+    });
+
+    els.railBtns.forEach((btn) => {
+      btn.addEventListener("click", () => switchRailTab(btn.dataset.railTab));
+    });
+
+    els.pickFolderBtn.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/dialog/folder", { method: "POST", body: "{}" });
+        if (res.path) scanPath(res.path);
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+
+    els.pickFileBtn.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/dialog/file", { method: "POST", body: "{}" });
+        if (res.path) scanPath(res.path);
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+
+    els.scanBtn.addEventListener("click", () => scanPath(els.sourcePathInput.value));
+    els.sourcePathInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") scanPath(els.sourcePathInput.value);
+    });
+
+    els.timeSlider.addEventListener("input", () => {
+      state.previewTime = Number(els.timeSlider.value);
+      updateTimeDisplay(state.files[state.activeIndex]);
+      schedulePreview();
+    });
+    els.renderFrameBtn.addEventListener("click", () => requestPreviewFrame());
+    els.renderClipBtn.addEventListener("click", () => requestPreviewClip());
+    const toggleClipPlayback = () => {
+      if (els.previewVideo.hidden) return;
+      if (els.previewVideo.paused) {
+        els.previewVideo.play().catch(() => {});
+      } else {
+        els.previewVideo.pause();
+      }
+    };
+    els.previewVideo.addEventListener("click", toggleClipPlayback);
+    els.clipPlayPauseBtn.addEventListener("click", toggleClipPlayback);
+    els.previewVideo.addEventListener("play", syncClipPlayPauseIcon);
+    els.previewVideo.addEventListener("pause", syncClipPlayPauseIcon);
+
+    els.presetSelect.addEventListener("change", () => {
+      const p = state.presets.find((x) => x.name === els.presetSelect.value);
+      updateDeletePresetBtn();
+      if (p) {
+        state.settings = { ...p.settings };
+        onSettingsChanged(true);
+      }
+    });
+
+    els.resetPresetBtn.addEventListener("click", () => {
+      const p = state.presets.find((x) => x.name === els.presetSelect.value);
+      if (!p) return;
+      state.settings = { ...p.settings };
+      onSettingsChanged(true);
+      showBanner(`Настройки сброшены к «${p.name}»`, "info");
+    });
+
+    els.toggleSavePresetBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      els.presetSavePopover.hidden = !els.presetSavePopover.hidden;
+      if (!els.presetSavePopover.hidden) {
+        els.presetNameInput.focus();
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!els.presetSavePopover.hidden && !e.target.closest(".popover-anchor")) {
+        els.presetSavePopover.hidden = true;
+      }
+    });
+
+    els.revealOutputBtn.addEventListener("click", () => revealPath(state.lastOutputPath));
+
+    els.cancelSavePresetBtn.addEventListener("click", () => {
+      els.presetSavePopover.hidden = true;
+      els.presetNameInput.value = "";
+    });
+
+    const doSavePreset = async () => {
+      const name = els.presetNameInput.value.trim();
+      if (!name || !state.settings) return;
+      try {
+        const resp = await api("/api/presets", {
+          method: "POST",
+          body: JSON.stringify({ name, settings: state.settings })
+        });
+        state.presets = resp.presets || [];
+        renderPresetsSelect();
+        els.presetSelect.value = name;
+        els.presetNameInput.value = "";
+        els.presetSavePopover.hidden = true;
+        updateDeletePresetBtn();
+        showBanner(`Пресет «${name}» сохранён`, "success");
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    };
+
+    els.savePresetBtn.addEventListener("click", doSavePreset);
+    els.presetNameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") doSavePreset();
+      if (e.key === "Escape") {
+        els.presetSavePopover.hidden = true;
+        els.presetNameInput.value = "";
+      }
+    });
+
+    els.deletePresetBtn.addEventListener("click", async () => {
+      const name = els.presetSelect.value;
+      if (!name) return;
+      try {
+        const resp = await api(`/api/presets/${encodeURIComponent(name)}`, { method: "DELETE" });
+        state.presets = resp.presets || [];
+        renderPresetsSelect();
+        showBanner(`Пресет «${name}» удалён`, "info");
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+
+    els.bgModeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.settings.bgMode = btn.dataset.bgMode;
+        onSettingsChanged(true);
+      });
+    });
+
+    els.bgColorInput.addEventListener("input", () => {
+      state.settings.bgColor = els.bgColorInput.value;
+      onSettingsChanged(true);
+    });
+
+    els.swatches.forEach((sw) => {
+      sw.addEventListener("click", () => {
+        state.settings.bgColor = sw.dataset.color;
+        onSettingsChanged(true);
+      });
+    });
+
+    if ("EyeDropper" in window) {
+      els.eyedropperBtn.hidden = false;
+      els.eyedropperBtn.addEventListener("click", async () => {
+        try {
+          const picker = new window.EyeDropper();
+          const res = await picker.open();
+          if (res && res.sRGBHex) {
+            state.settings.bgColor = res.sRGBHex;
+            onSettingsChanged(true);
+          }
+        } catch (_) {}
+      });
+    }
+
+    els.blurInput.addEventListener("input", () => {
+      state.settings.blur = Number(els.blurInput.value);
+      onSettingsChanged(true);
+    });
+    els.brightnessInput.addEventListener("input", () => {
+      state.settings.brightness = Number(els.brightnessInput.value);
+      onSettingsChanged(true);
+    });
+    els.saturationInput.addEventListener("input", () => {
+      state.settings.saturation = Number(els.saturationInput.value);
+      onSettingsChanged(true);
+    });
+    els.featherInput.addEventListener("input", () => {
+      state.settings.featherPx = Number(els.featherInput.value);
+      onSettingsChanged(true);
+    });
+
+    els.positionInput.addEventListener("input", () => {
+      state.settings.position = Number(els.positionInput.value);
+      onSettingsChanged(true);
+    });
+    els.posBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.settings.position = Number(btn.dataset.pos);
+        onSettingsChanged(true);
+      });
+    });
+
+    els.procModeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.settings.mode = btn.dataset.procMode;
+        onSettingsChanged(false);
+      });
+    });
+
+    els.fadeBatchInput.addEventListener("input", () => {
+      state.settings.fadeSec = Number(els.fadeBatchInput.value);
+      onSettingsChanged(false);
+    });
+    els.fadeConcatInput.addEventListener("input", () => {
+      state.settings.fadeSec = Number(els.fadeConcatInput.value);
+      onSettingsChanged(false);
+    });
+    els.xfadeInput.addEventListener("input", () => {
+      state.settings.xfadeSec = Number(els.xfadeInput.value);
+      onSettingsChanged(false);
+    });
+    els.outputNameInput.addEventListener("input", () => {
+      state.settings.outputName = els.outputNameInput.value;
+      onSettingsChanged(false);
+    });
+    els.outputDirInput.addEventListener("input", () => {
+      state.settings.outputDir = els.outputDirInput.value;
+      onSettingsChanged(false);
+    });
+
+    els.pickOutputDirBtn.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/dialog/folder", {
+          method: "POST",
+          body: JSON.stringify({ title: "Выберите папку для сохранения" })
+        });
+        if (res.path) {
+          state.settings.outputDir = res.path;
+          onSettingsChanged(false);
+        }
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+    els.clearOutputDirBtn.addEventListener("click", () => {
+      state.settings.outputDir = "";
+      onSettingsChanged(false);
+    });
+
+    els.muteInput.addEventListener("change", () => {
+      state.settings.mute = els.muteInput.checked;
+      onSettingsChanged(false);
+    });
+    els.overwriteInput.addEventListener("change", () => {
+      state.settings.overwrite = els.overwriteInput.checked;
+      onSettingsChanged(false);
+    });
+
+    els.selectAllBtn.addEventListener("click", () => {
+      state.files.forEach((f) => { f.selected = true; });
+      renderFilesView();
+    });
+    els.selectNoneBtn.addEventListener("click", () => {
+      state.files.forEach((f) => { f.selected = false; });
+      renderFilesView();
+    });
+    els.invertSelectionBtn.addEventListener("click", () => {
+      state.files.forEach((f) => { f.selected = !f.selected; });
+      renderFilesView();
+    });
+
+    els.sortBtns.forEach((btn) => {
+      btn.addEventListener("click", () => sortFiles(btn.dataset.sort));
+    });
+    els.shuffleBtn.addEventListener("click", shuffleFiles);
+
+    els.toggleQueueBtn.addEventListener("click", () => {
+      state.queueCollapsed = !state.queueCollapsed;
+      els.queuePanel.classList.toggle("collapsed", state.queueCollapsed);
+      els.tableWrapper.hidden = state.queueCollapsed;
+      els.toggleQueueBtn.innerHTML = "";
+      els.toggleQueueBtn.appendChild(
+        createLucideIcon(state.queueCollapsed ? ICONS.arrowUp : ICONS.arrowDown)
+      );
+      els.toggleQueueBtn.setAttribute("aria-label", state.queueCollapsed ? "Развернуть таблицу" : "Свернуть таблицу");
+    });
+
+    els.startJobBtn.addEventListener("click", startJob);
+    els.cancelJobBtn.addEventListener("click", async () => {
+      try {
+        await api("/api/jobs/cancel", { method: "POST", body: "{}" });
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+  }
+
+  async function init() {
+    bindEvents();
+    connectSSE();
+    try {
+      const cfg = await api("/api/config");
+      state.settings = cfg.settings;
+      state.presets = cfg.presets || [];
+      applyTheme(cfg.theme || "system", false);
+      renderPresetsSelect();
+      syncUIFromSettings();
+      renderFilesView();
+    } catch (err) {
+      showBanner(`Не удалось загрузить настройки: ${err.message}`, "error");
+    }
+  }
+
+  init();
+})();

@@ -14,7 +14,7 @@ output/
 dist/
 bin/
 *.exe
-arena-converter
+/arena-converter
 
 # Runtime portable config
 config.json

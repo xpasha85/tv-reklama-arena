@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var savedScheme = localStorage.getItem("arena-theme");
+      if (savedScheme === "light" || savedScheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch (e) {}
+  </script>
+  <title>Arena Converter</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Topbar: unified full-width studio bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <svg class="icon brand-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect width="20" height="14" x="2" y="3" rx="2"/>
+            <line x1="8" x2="16" y1="21" y2="21"/>
+            <line x1="12" x2="12" y1="17" y2="21"/>
+          </svg>
+          <h1>Arena Converter</h1>
+        </div>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <div class="source-controls">
+          <button type="button" id="pickFileBtn" class="btn btn-secondary">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/>
+              <path d="M14 2v4a2 2 0 0 0 2 2h4"/>
+              <path d="m10 11 5 3-5 3v-6Z"/>
+            </svg>
+            <span>Файл</span>
+          </button>
+          <button type="button" id="pickFolderBtn" class="btn btn-secondary">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>
+            </svg>
+            <span>Папка</span>
+          </button>
+          <div class="path-input-wrap">
+            <input type="text" id="sourcePathInput" class="input path-input" placeholder="Путь к файлу или папке…" aria-label="Путь к файлу или папке">
+            <button type="button" id="scanBtn" class="btn-icon" title="Сканировать путь" aria-label="Сканировать путь">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+                <path d="M21 3v5h-5"/>
+                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+                <path d="M8 16H3v5"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="preset-bar">
+          <select id="presetSelect" class="input preset-select" aria-label="Пресет настроек"></select>
+          <button type="button" id="resetPresetBtn" class="btn-icon" title="Сбросить изменения к выбранному пресету" aria-label="Сбросить настройки пресета" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+          </button>
+          <div class="popover-anchor">
+            <button type="button" id="toggleSavePresetBtn" class="btn btn-secondary btn-icon-text" title="Сохранить текущие настройки как пресет">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/>
+                <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/>
+                <path d="M7 3v4a1 1 0 0 0 1 1h7"/>
+              </svg>
+              <span>Сохранить</span>
+            </button>
+            <div id="presetSavePopover" class="preset-popover" role="dialog" aria-label="Сохранение пресета" hidden>
+              <label for="presetNameInput" class="popover-title">Сохранить пресет</label>
+              <input type="text" id="presetNameInput" class="input" placeholder="Название пресета…">
+              <div class="popover-actions">
+                <button type="button" id="cancelSavePresetBtn" class="btn btn-secondary btn-sm">Отмена</button>
+                <button type="button" id="savePresetBtn" class="btn btn-primary btn-sm">Сохранить</button>
+              </div>
+            </div>
+          </div>
+          <button type="button" id="deletePresetBtn" class="btn-icon btn-icon-danger" title="Удалить пользовательский пресет" aria-label="Удалить пользовательский пресет" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 6h18"/>
+              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <div class="segmented theme-switch" role="group" aria-label="Тема интерфейса">
+          <button type="button" class="seg-btn theme-btn" data-theme-opt="system" title="Системная тема">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect width="18" height="12" x="3" y="4" rx="2"/>
+              <line x1="2" x2="22" y1="20" y2="20"/>
+            </svg>
+            <span>Авто</span>
+          </button>
+          <button type="button" class="seg-btn theme-btn" data-theme-opt="dark" title="Тёмная тема">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+            </svg>
+            <span>Тёмная</span>
+          </button>
+          <button type="button" class="seg-btn theme-btn" data-theme-opt="light" title="Светлая тема">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2"/>
+              <path d="M12 20v2"/>
+              <path d="m4.93 4.93 1.41 1.41"/>
+              <path d="m17.66 17.66 1.41 1.41"/>
+              <path d="M2 12h2"/>
+              <path d="M20 12h2"/>
+              <path d="m6.34 17.66-1.41 1.41"/>
+              <path d="m19.07 4.93-1.41 1.41"/>
+            </svg>
+            <span>Светлая</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Floating Toast Notifications (zero layout shift) -->
+    <div id="toastStack" class="toast-stack" role="region" aria-label="Уведомления" aria-live="polite"></div>
+
+    <!-- Main Adaptive Studio Workspace -->
+    <main class="studio">
+      <!-- Left Studio Sidebar: Vertical Tool Rail + Active Tool Panel + Sticky Action Footer -->
+      <aside class="studio-sidebar" aria-label="Панель инструментов">
+        <nav class="tool-rail" role="tablist" aria-label="Разделы настроек">
+          <button type="button" role="tab" aria-selected="true" class="rail-btn active" data-rail-tab="look">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="21" x2="14" y1="4" y2="4"/>
+              <line x1="10" x2="3" y1="4" y2="4"/>
+              <line x1="21" x2="12" y1="12" y2="12"/>
+              <line x1="8" x2="3" y1="12" y2="12"/>
+              <line x1="21" x2="16" y1="20" y2="20"/>
+              <line x1="12" x2="3" y1="20" y2="20"/>
+              <line x1="14" x2="14" y1="2" y2="6"/>
+              <line x1="8" x2="8" y1="10" y2="14"/>
+              <line x1="16" x2="16" y1="18" y2="22"/>
+            </svg>
+            <span>Фон</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="rail-btn" data-rail-tab="output">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/>
+              <path d="m6.2 5.3 3.1 3.9"/>
+              <path d="m12.4 3.4 3.1 4"/>
+              <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
+            </svg>
+            <span>Вывод</span>
+          </button>
+        </nav>
+
+        <div class="tool-body">
+          <div class="tool-scroll">
+            <!-- Tab 1: Background & Position -->
+            <section id="tabLook" class="tool-section" role="tabpanel" aria-label="Фон и расположение">
+              <h2 class="section-title">Фон и расположение</h2>
+
+              <div class="field-group">
+                <span class="field-label">Боковые поля</span>
+                <div class="segmented" role="group" aria-label="Режим фона">
+                  <button type="button" class="seg-btn active" data-bg-mode="color">Цвет</button>
+                  <button type="button" class="seg-btn" data-bg-mode="ambient">Ambient</button>
+                </div>
+              </div>
+
+              <div id="colorControls" class="field-group">
+                <div class="row-between">
+                  <label for="bgColorInput">Цвет фона</label>
+                  <code id="bgColorHex" class="mono">#000000</code>
+                </div>
+                <div class="swatch-row">
+                  <button type="button" class="swatch" data-color="#000000" style="background:#000000" title="Чёрный #000000" aria-label="Чёрный"></button>
+                  <button type="button" class="swatch" data-color="#0b0f19" style="background:#0b0f19" title="Тёмно-синий #0b0f19" aria-label="Тёмно-синий"></button>
+                  <button type="button" class="swatch" data-color="#121218" style="background:#121218" title="Графит #121218" aria-label="Графит"></button>
+                  <button type="button" class="swatch" data-color="#1a1625" style="background:#1a1625" title="Фиолетовый #1a1625" aria-label="Фиолетовый"></button>
+                  <button type="button" class="swatch" data-color="#0a1920" style="background:#0a1920" title="Петроль #0a1920" aria-label="Петроль"></button>
+                  <button type="button" class="swatch" data-color="#1f1414" style="background:#1f1414" title="Бордо #1f1414" aria-label="Бордо"></button>
+                  <input type="color" id="bgColorInput" value="#000000" aria-label="Свой цвет фона">
+                  <button type="button" id="eyedropperBtn" class="btn btn-sm btn-secondary" hidden>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m2 22 1-1h3l9-9"/>
+                      <path d="M3 21v-3l9-9"/>
+                      <path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/>
+                    </svg>
+                    <span>Пипетка</span>
+                  </button>
+                </div>
+              </div>
+
+              <div id="ambientControls" class="field-group" hidden>
+                <div class="slider-row">
+                  <div class="row-between">
+                    <label for="blurInput">Размытие</label>
+                    <code id="blurVal" class="mono">45</code>
+                  </div>
+                  <input type="range" id="blurInput" min="10" max="80" step="1" value="45">
+                </div>
+                <div class="slider-row">
+                  <div class="row-between">
+                    <label for="brightnessInput">Яркость фона</label>
+                    <code id="brightnessVal" class="mono">40%</code>
+                  </div>
+                  <input type="range" id="brightnessInput" min="10" max="100" step="1" value="40">
+                </div>
+                <div class="slider-row">
+                  <div class="row-between">
+                    <label for="saturationInput">Насыщенность</label>
+                    <code id="saturationVal" class="mono">110%</code>
+                  </div>
+                  <input type="range" id="saturationInput" min="0" max="200" step="5" value="110">
+                </div>
+              </div>
+
+              <div class="field-group">
+                <div class="row-between">
+                  <label for="featherInput">Растушёвка краёв</label>
+                  <code id="featherVal" class="mono">40 px</code>
+                </div>
+                <input type="range" id="featherInput" min="0" max="160" step="2" value="40">
+              </div>
+
+              <div class="field-group">
+                <div class="row-between">
+                  <label for="positionInput">Позиция по горизонтали</label>
+                  <code id="positionVal" class="mono">0%</code>
+                </div>
+                <input type="range" id="positionInput" min="-100" max="100" step="2" value="0">
+                <div class="segmented pos-group" role="group" aria-label="Быстрая позиция">
+                  <button type="button" class="seg-btn pos-btn" data-pos="-100">Слева</button>
+                  <button type="button" class="seg-btn pos-btn active" data-pos="0">Центр</button>
+                  <button type="button" class="seg-btn pos-btn" data-pos="100">Справа</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Tab 2: Output & Transitions -->
+            <section id="tabOutput" class="tool-section" role="tabpanel" aria-label="Стыки и сохранение" hidden>
+              <h2 class="section-title">Стыки и сохранение</h2>
+
+              <div class="field-group">
+                <span class="field-label">Режим сборки</span>
+                <div class="segmented" role="group" aria-label="Режим обработки">
+                  <button type="button" class="seg-btn active" data-proc-mode="batch">Пофайлово</button>
+                  <button type="button" class="seg-btn" data-proc-mode="concat">Склейка в один</button>
+                </div>
+              </div>
+
+              <div id="batchControls" class="field-group">
+                <div class="row-between">
+                  <label for="fadeBatchInput">Появление и затухание</label>
+                  <code id="fadeBatchVal" class="mono">0.4 с</code>
+                </div>
+                <input type="range" id="fadeBatchInput" min="0" max="2.0" step="0.1" value="0.4">
+              </div>
+
+              <div id="concatControls" class="field-group" hidden>
+                <div class="slider-row">
+                  <div class="row-between">
+                    <label for="xfadeInput">Плавный переход между клипами</label>
+                    <code id="xfadeVal" class="mono">0.5 с</code>
+                  </div>
+                  <input type="range" id="xfadeInput" min="0.2" max="2.0" step="0.1" value="0.5">
+                </div>
+                <div class="slider-row">
+                  <div class="row-between">
+                    <label for="fadeConcatInput">Появление в начале и затухание в конце</label>
+                    <code id="fadeConcatVal" class="mono">0.4 с</code>
+                  </div>
+                  <input type="range" id="fadeConcatInput" min="0" max="2.0" step="0.1" value="0.4">
+                </div>
+                <div class="slider-row">
+                  <label for="outputNameInput">Имя итогового файла</label>
+                  <input type="text" id="outputNameInput" class="input" value="merged_arena.mp4">
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label for="outputDirInput">Папка сохранения</label>
+                <div class="row-gap">
+                  <input type="text" id="outputDirInput" class="input grow" placeholder="По умолчанию: рядом / output">
+                  <button type="button" id="pickOutputDirBtn" class="btn-icon" title="Выбрать папку сохранения" aria-label="Выбрать папку сохранения">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>
+                    </svg>
+                  </button>
+                  <button type="button" id="clearOutputDirBtn" class="btn-icon" title="Сбросить папку сохранения" aria-label="Сбросить папку сохранения">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M18 6 6 18"/>
+                      <path d="m6 6 12 12"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="field-group checks-group">
+                <label class="check-label" for="muteInput">
+                  <input type="checkbox" id="muteInput" checked>
+                  <span>Убрать звук</span>
+                </label>
+                <label class="check-label" for="overwriteInput">
+                  <input type="checkbox" id="overwriteInput">
+                  <span>Перезаписывать существующие</span>
+                </label>
+              </div>
+            </section>
+          </div>
+
+          <!-- Sticky bottom run footer -->
+          <div class="run-footer">
+            <div class="job-status-line">
+              <span id="selectionSummary" class="summary-text">Файлов нет</span>
+              <span id="jobProgressText" class="mono">0%</span>
+            </div>
+            <progress id="overallProgress" max="100" value="0">0%</progress>
+            <div class="run-actions">
+              <button type="button" id="startJobBtn" class="btn btn-primary grow" disabled>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <polygon points="6 3 20 12 6 21 6 3"/>
+                </svg>
+                <span id="startJobLabel">Конвертировать</span>
+              </button>
+              <button type="button" id="revealOutputBtn" class="btn-icon" title="Показать готовые файлы в папке" aria-label="Показать готовые файлы" hidden>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>
+                </svg>
+              </button>
+              <button type="button" id="cancelJobBtn" class="btn btn-danger" disabled title="Остановить обработку">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect width="14" height="14" x="5" y="5" rx="2"/>
+                </svg>
+                <span>Стоп</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right Main Stage: Preview (3.06:1) + Adaptive Queue -->
+      <div class="studio-main">
+        <!-- Preview Surface -->
+        <section class="panel preview-panel" aria-label="Превью видео">
+          <div class="preview-header">
+            <div class="preview-meta">
+              <strong id="previewFileName" class="preview-filename">Выберите файл или папку</strong>
+              <span id="previewMetaText" class="muted-label mono"></span>
+              <span id="previewSpinner" class="badge badge-accent" hidden>Рендер…</span>
+            </div>
+
+            <div class="segmented preview-mode-switch" role="group" aria-label="Режим превью">
+              <button type="button" id="renderFrameBtn" class="seg-btn active" data-preview-mode="frame" disabled>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
+                  <circle cx="9" cy="9" r="2"/>
+                  <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+                </svg>
+                <span>Стоп-кадр</span>
+              </button>
+              <button type="button" id="renderClipBtn" class="seg-btn" data-preview-mode="clip" disabled>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect width="18" height="18" x="3" y="3" rx="2"/>
+                  <path d="M7 3v18"/>
+                  <path d="M3 7.5h4"/>
+                  <path d="M3 12h18"/>
+                  <path d="M3 16.5h4"/>
+                  <path d="M17 3v18"/>
+                  <path d="M17 7.5h4"/>
+                  <path d="M17 16.5h4"/>
+                </svg>
+                <span>Видео 3 сек</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="preview-stage-wrap">
+            <div class="preview-stage">
+              <img id="previewImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Превью кадра в пропорциях экрана 3.06:1" hidden>
+              <video id="previewVideo" autoplay loop muted playsinline hidden></video>
+              <div id="previewEmpty" class="preview-empty">
+                Откройте файл или папку сверху — здесь появится превью в пропорциях стены 3.06 : 1
+              </div>
+            </div>
+          </div>
+
+          <div class="timeline-bar">
+            <button type="button" id="clipPlayPauseBtn" class="btn-icon btn-icon-xs" title="Пауза / Воспроизведение" aria-label="Пауза или воспроизведение" hidden>
+              <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="6" y="4" width="4" height="16"/>
+                <rect x="14" y="4" width="4" height="16"/>
+              </svg>
+            </button>
+            <label for="timeSlider" id="timeSliderLabel" class="timeline-label">Момент кадра</label>
+            <input type="range" id="timeSlider" min="0" max="10" step="0.1" value="0" disabled>
+            <code id="timeLabel" class="mono">00:00.0</code>
+          </div>
+        </section>
+
+        <!-- Adaptive Bottom Queue -->
+        <!-- Single-file compact strip (shown when exactly 1 file is loaded) -->
+        <section id="singleFileBar" class="panel single-file-bar" aria-label="Выбранный файл" hidden>
+          <div class="single-file-info">
+            <span class="badge badge-accent">1 файл</span>
+            <strong id="singleFileName" class="single-file-name"></strong>
+            <span id="singleFileMeta" class="muted-label mono"></span>
+            <span id="singleFileSizes" class="muted-label mono"></span>
+          </div>
+          <div class="single-file-right">
+            <span id="singleFileStatus"></span>
+            <span id="singleFileDest" class="muted-label mono"></span>
+          </div>
+        </section>
+
+        <!-- Multi-file queue panel (shown when 0 or >= 2 files) -->
+        <section id="queuePanel" class="panel queue-panel" aria-label="Очередь файлов">
+          <div class="queue-toolbar">
+            <div class="row-gap">
+              <span id="queueTitle" class="queue-title">Файлы</span>
+              <div class="row-gap selection-actions" id="selectionActions">
+                <button type="button" id="selectAllBtn" class="btn btn-xs btn-secondary">Все</button>
+                <button type="button" id="selectNoneBtn" class="btn btn-xs btn-secondary">Снять</button>
+                <button type="button" id="invertSelectionBtn" class="btn btn-xs btn-secondary">Инверт.</button>
+              </div>
+            </div>
+
+            <div class="row-gap sort-group" id="sortActions" aria-label="Сортировка списка">
+              <button type="button" class="btn btn-xs btn-secondary sort-btn" data-sort="name">А–Я</button>
+              <button type="button" class="btn btn-xs btn-secondary sort-btn" data-sort="date">Дата</button>
+              <button type="button" class="btn btn-xs btn-secondary sort-btn" data-sort="duration">Длит.</button>
+              <button type="button" class="btn btn-xs btn-secondary sort-btn" data-sort="size">Размер</button>
+              <button type="button" class="btn btn-xs btn-secondary shuffle-btn" id="shuffleBtn" title="Перемешать порядок">
+                <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/>
+                  <path d="m18 2 4 4-4 4"/>
+                  <path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/>
+                  <path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/>
+                  <path d="m18 14 4 4-4 4"/>
+                </svg>
+                <span>Перемешать</span>
+              </button>
+              <button type="button" id="toggleQueueBtn" class="btn-icon btn-icon-xs" title="Свернуть или развернуть таблицу" aria-label="Свернуть таблицу">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-label="Таблица файлов очереди" id="tableWrapper" class="table-wrapper">
+            <table id="filesTable">
+              <thead>
+                <tr>
+                  <th class="col-check"><span class="sr-only">Выбор</span></th>
+                  <th>Файл</th>
+                  <th>Видео / Звук</th>
+                  <th>Длит.</th>
+                  <th>Исходник</th>
+                  <th>Оценка → Факт</th>
+                  <th>Статус</th>
+                  <th class="col-order">Порядок</th>
+                </tr>
+              </thead>
+              <tbody id="filesTbody">
+                <tr class="empty-row">
+                  <td colspan="8">Нажмите «Файл» или «Папка» сверху, чтобы загрузить видео.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
