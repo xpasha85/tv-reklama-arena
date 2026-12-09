@@ -64,7 +64,10 @@
     railTab: "look",  // "look" | "output"
     queueCollapsed: false,
     lastOutputPath: "",
-    detectedEncoder: null
+    detectedEncoder: null,
+    systemInfo: null,
+    updateInfo: null,
+    updating: false
   };
 
   const els = {
@@ -170,7 +173,28 @@
     startJobBtn: document.getElementById("startJobBtn"),
     startJobLabel: document.getElementById("startJobLabel"),
     revealOutputBtn: document.getElementById("revealOutputBtn"),
-    cancelJobBtn: document.getElementById("cancelJobBtn")
+    cancelJobBtn: document.getElementById("cancelJobBtn"),
+
+    updateBadgeBtn: document.getElementById("updateBadgeBtn"),
+    updateBadgeText: document.getElementById("updateBadgeText"),
+    updateModal: document.getElementById("updateModal"),
+    closeUpdateModalBtn: document.getElementById("closeUpdateModalBtn"),
+    updateCurVer: document.getElementById("updateCurVer"),
+    updateLatestVer: document.getElementById("updateLatestVer"),
+    updateStatusMsg: document.getElementById("updateStatusMsg"),
+    updateProgressWrap: document.getElementById("updateProgressWrap"),
+    updateProgress: document.getElementById("updateProgress"),
+    updateProgressLabel: document.getElementById("updateProgressLabel"),
+    checkUpdateBtn: document.getElementById("checkUpdateBtn"),
+    openReleaseLink: document.getElementById("openReleaseLink"),
+    applyUpdateBtn: document.getElementById("applyUpdateBtn"),
+
+    ffmpegModal: document.getElementById("ffmpegModal"),
+    ffmpegStatusMsg: document.getElementById("ffmpegStatusMsg"),
+    ffmpegProgressWrap: document.getElementById("ffmpegProgressWrap"),
+    ffmpegProgress: document.getElementById("ffmpegProgress"),
+    ffmpegProgressLabel: document.getElementById("ffmpegProgressLabel"),
+    downloadFfmpegBtn: document.getElementById("downloadFfmpegBtn")
   };
 
   async function api(url, opts = {}) {
@@ -1008,6 +1032,54 @@
         return;
       }
 
+      if (ev.type === "update_progress") {
+        els.updateModal.hidden = false;
+        els.updateProgressWrap.hidden = false;
+        const p = Math.max(0, Math.min(100, ev.filePct || 0));
+        els.updateProgress.value = p;
+        els.updateProgressLabel.textContent = `${Math.round(p)}%`;
+        if (ev.message) els.updateStatusMsg.textContent = ev.message;
+        return;
+      }
+      if (ev.type === "update_restarting") {
+        els.updateModal.hidden = false;
+        els.updateProgressWrap.hidden = false;
+        els.updateProgress.value = 100;
+        els.updateProgressLabel.textContent = "100%";
+        els.updateStatusMsg.textContent = "Обновление установлено. Перезапуск приложения…";
+        waitForRestart();
+        return;
+      }
+      if (ev.type === "update_error") {
+        state.updating = false;
+        els.applyUpdateBtn.disabled = false;
+        els.checkUpdateBtn.disabled = false;
+        els.updateStatusMsg.textContent = ev.message || "Ошибка обновления";
+        showBanner(ev.message || "Ошибка обновления", "error");
+        return;
+      }
+      if (ev.type === "ffmpeg_progress") {
+        els.ffmpegModal.hidden = false;
+        els.ffmpegProgressWrap.hidden = false;
+        const p = Math.max(0, Math.min(100, ev.filePct || 0));
+        els.ffmpegProgress.value = p;
+        els.ffmpegProgressLabel.textContent = `${Math.round(p)}%`;
+        if (ev.message) els.ffmpegStatusMsg.textContent = ev.message;
+        return;
+      }
+      if (ev.type === "ffmpeg_ready") {
+        els.ffmpegModal.hidden = true;
+        showBanner(ev.message || "FFmpeg установлен", "success");
+        loadSystemInfo();
+        return;
+      }
+      if (ev.type === "ffmpeg_error") {
+        els.downloadFfmpegBtn.disabled = false;
+        els.ffmpegStatusMsg.textContent = ev.message || "Не удалось скачать FFmpeg";
+        showBanner(ev.message || "Ошибка загрузки FFmpeg", "error");
+        return;
+      }
+
       if (typeof ev.overallPct === "number") {
         const pct = Math.max(0, Math.min(100, ev.overallPct));
         els.overallProgress.value = pct;
@@ -1371,6 +1443,22 @@
         showBanner(err.message, "error");
       }
     });
+
+    els.updateBadgeBtn.addEventListener("click", () => {
+      renderUpdateModal();
+      els.updateModal.hidden = false;
+    });
+    els.closeUpdateModalBtn.addEventListener("click", () => {
+      if (!state.updating) els.updateModal.hidden = true;
+    });
+    els.updateModal.addEventListener("click", (e) => {
+      if (e.target === els.updateModal && !state.updating) {
+        els.updateModal.hidden = true;
+      }
+    });
+    els.checkUpdateBtn.addEventListener("click", checkForUpdates);
+    els.applyUpdateBtn.addEventListener("click", applyUpdate);
+    els.downloadFfmpegBtn.addEventListener("click", startFFmpegDownload);
   }
 
   function updateEncoderBadge() {
@@ -1387,12 +1475,146 @@
     }
   }
 
+  function renderUpdateBadge() {
+    if (!els.updateBadgeBtn || !els.updateBadgeText) return;
+    const ver = (state.systemInfo && state.systemInfo.version) || "dev";
+    const upd = state.updateInfo;
+    if (upd && upd.available && upd.latestVersion) {
+      els.updateBadgeBtn.classList.add("has-update");
+      els.updateBadgeText.textContent = `Обновить ${upd.latestVersion}`;
+    } else {
+      els.updateBadgeBtn.classList.remove("has-update");
+      els.updateBadgeText.textContent = ver;
+    }
+  }
+
+  function renderUpdateModal() {
+    const ver = (state.systemInfo && state.systemInfo.version) || "dev";
+    const upd = state.updateInfo;
+    els.updateCurVer.textContent = ver;
+    els.updateLatestVer.textContent = (upd && upd.latestVersion) || "—";
+    if (!upd) {
+      els.updateStatusMsg.textContent = "Нажмите «Проверить», чтобы узнать о новых версиях на GitHub.";
+      els.applyUpdateBtn.hidden = true;
+      els.openReleaseLink.hidden = true;
+      return;
+    }
+    if (upd.releaseUrl) {
+      els.openReleaseLink.href = upd.releaseUrl;
+      els.openReleaseLink.hidden = false;
+    } else {
+      els.openReleaseLink.hidden = true;
+    }
+    if (upd.available) {
+      els.updateStatusMsg.textContent = upd.canSelfUpdate
+        ? `Доступна новая версия ${upd.latestVersion}. Обновление скачает только ArenaConverter.exe и перезапустит программу.`
+        : `Доступна новая версия ${upd.latestVersion} на GitHub.`;
+      els.applyUpdateBtn.hidden = !upd.canSelfUpdate;
+    } else {
+      els.updateStatusMsg.textContent = ver === "dev"
+        ? "Запущена локальная dev-сборка. Автообновление работает в релизном ArenaConverter.exe на Windows."
+        : "У вас установлена актуальная версия.";
+      els.applyUpdateBtn.hidden = true;
+    }
+  }
+
+  async function checkForUpdates() {
+    els.checkUpdateBtn.disabled = true;
+    els.updateStatusMsg.textContent = "Проверка обновлений на GitHub…";
+    try {
+      const info = await api("/api/update/check", { method: "POST", body: "{}" });
+      state.updateInfo = info;
+      renderUpdateBadge();
+      renderUpdateModal();
+    } catch (err) {
+      els.updateStatusMsg.textContent = err.message;
+      showBanner(err.message, "error");
+    } finally {
+      els.checkUpdateBtn.disabled = false;
+    }
+  }
+
+  async function applyUpdate() {
+    if (state.jobRunning) {
+      showBanner("Сначала остановите или дождитесь завершения конвертации", "error");
+      return;
+    }
+    state.updating = true;
+    els.applyUpdateBtn.disabled = true;
+    els.checkUpdateBtn.disabled = true;
+    els.updateProgressWrap.hidden = false;
+    els.updateProgress.value = 0;
+    els.updateProgressLabel.textContent = "0%";
+    try {
+      await api("/api/update/apply", { method: "POST", body: "{}" });
+    } catch (err) {
+      state.updating = false;
+      els.applyUpdateBtn.disabled = false;
+      els.checkUpdateBtn.disabled = false;
+      els.updateStatusMsg.textContent = err.message;
+      showBanner(err.message, "error");
+    }
+  }
+
+  function waitForRestart() {
+    const prevVer = (state.systemInfo && state.systemInfo.version) || "";
+    const poll = async () => {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (!prevVer || data.version !== prevVer) {
+            window.location.reload();
+            return;
+          }
+        }
+      } catch (_) {}
+      setTimeout(poll, 500);
+    };
+    setTimeout(poll, 1000);
+  }
+
+  async function startFFmpegDownload() {
+    els.downloadFfmpegBtn.disabled = true;
+    els.ffmpegProgressWrap.hidden = false;
+    els.ffmpegProgress.value = 0;
+    els.ffmpegProgressLabel.textContent = "0%";
+    try {
+      await api("/api/ffmpeg/download", { method: "POST", body: "{}" });
+    } catch (err) {
+      els.downloadFfmpegBtn.disabled = false;
+      els.ffmpegStatusMsg.textContent = err.message;
+      showBanner(err.message, "error");
+    }
+  }
+
   async function loadSystemInfo() {
     try {
       const sys = await api("/api/system");
+      state.systemInfo = sys;
       if (sys && sys.encoder) {
         state.detectedEncoder = sys.encoder;
         updateEncoderBadge();
+      }
+      if (sys && sys.update) {
+        state.updateInfo = sys.update;
+      }
+      renderUpdateBadge();
+
+      if (sys && sys.ffmpegReady === false) {
+        els.ffmpegModal.hidden = false;
+        if (sys.os !== "windows") {
+          els.downloadFfmpegBtn.hidden = true;
+          els.ffmpegStatusMsg.textContent = "FFmpeg не найден. Установите ffmpeg и ffprobe (например, через brew install ffmpeg) и перезапустите программу.";
+        }
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("checkUpdate") === "1") {
+        window.history.replaceState({}, "", window.location.pathname);
+        renderUpdateModal();
+        els.updateModal.hidden = false;
+        checkForUpdates();
       }
     } catch (_) {}
   }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -15,19 +16,28 @@ import (
 	"arena-converter/internal/config"
 	"arena-converter/internal/dialog"
 	"arena-converter/internal/media"
+	"arena-converter/internal/updater"
 	"arena-converter/web"
 )
 
 // Server exposes the REST API, SSE stream, and embedded web UI.
 type Server struct {
 	store   *config.Store
-	bins    media.Binaries
 	mux     *http.ServeMux
 	version string
+
+	binsMu sync.RWMutex
+	bins   media.Binaries
 
 	encoderMu   sync.RWMutex
 	hwEncoder   media.EncoderInfo
 	encoderDone chan struct{}
+
+	updateMu      sync.Mutex
+	updateRunning bool
+	ffmpegRunning bool
+	lastUpdate    *updater.ReleaseInfo
+	onRestart     func(exePath string)
 
 	previewMu     sync.Mutex
 	previewCancel context.CancelFunc
@@ -56,27 +66,77 @@ func New(store *config.Store, bins media.Binaries) *Server {
 		previewClipPath: filepath.Join(os.TempDir(), fmt.Sprintf("arena-preview-%d.mp4", os.Getpid())),
 		clients:         make(map[chan []byte]struct{}),
 	}
-	go func() {
-		enc := media.DetectHardwareEncoder(context.Background(), bins.FFmpeg)
-		s.encoderMu.Lock()
-		s.hwEncoder = enc
-		s.encoderMu.Unlock()
+	if bins.FFmpeg != "" {
+		go s.probeEncoderAsync(bins.FFmpeg, s.encoderDone)
+	} else {
 		close(s.encoderDone)
-	}()
+	}
 	s.routes()
 	return s
 }
 
-// SetVersion sets the build version reported by /api/health and /api/system.
+func (s *Server) probeEncoderAsync(ffmpegPath string, done chan struct{}) {
+	enc := media.DetectHardwareEncoder(context.Background(), ffmpegPath)
+	s.encoderMu.Lock()
+	s.hwEncoder = enc
+	s.encoderMu.Unlock()
+	close(done)
+}
+
+// SetBinaries updates FFmpeg/FFprobe paths at runtime (e.g. after bootstrap download) and re-probes GPU.
+func (s *Server) SetBinaries(bins media.Binaries) {
+	s.binsMu.Lock()
+	s.bins = bins
+	s.binsMu.Unlock()
+
+	if bins.FFmpeg != "" {
+		done := make(chan struct{})
+		s.encoderMu.Lock()
+		s.encoderDone = done
+		s.encoderMu.Unlock()
+		go s.probeEncoderAsync(bins.FFmpeg, done)
+	}
+}
+
+func (s *Server) currentBins() (media.Binaries, bool) {
+	s.binsMu.RLock()
+	b := s.bins
+	s.binsMu.RUnlock()
+	return b, b.FFmpeg != "" && b.FFprobe != ""
+}
+
+// SetVersion sets the build version reported by /api/health and /api/system and triggers a background update check.
 func (s *Server) SetVersion(v string) {
 	if v != "" {
 		s.version = v
 	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		info, err := updater.CheckUpdate(ctx, s.version, updater.RepoName())
+		if err == nil {
+			s.updateMu.Lock()
+			s.lastUpdate = &info
+			s.updateMu.Unlock()
+		}
+	}()
+}
+
+// SetRestartHandler registers the callback invoked after a Windows self-update succeeds.
+func (s *Server) SetRestartHandler(fn func(exePath string)) {
+	s.updateMu.Lock()
+	s.onRestart = fn
+	s.updateMu.Unlock()
 }
 
 // DetectedEncoder waits for background GPU probe to finish and returns the best available encoder.
 func (s *Server) DetectedEncoder() media.EncoderInfo {
-	<-s.encoderDone
+	s.encoderMu.RLock()
+	done := s.encoderDone
+	s.encoderMu.RUnlock()
+	if done != nil {
+		<-done
+	}
 	s.encoderMu.RLock()
 	defer s.encoderMu.RUnlock()
 	return s.hwEncoder
@@ -121,6 +181,9 @@ func (s *Server) Close() {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/system", s.handleSystem)
+	s.mux.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
+	s.mux.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
+	s.mux.HandleFunc("POST /api/ffmpeg/download", s.handleFFmpegDownload)
 	s.mux.HandleFunc("GET /api/config", s.handleGetConfig)
 	s.mux.HandleFunc("PUT /api/config", s.handlePutConfig)
 	s.mux.HandleFunc("POST /api/presets", s.handleSavePreset)
@@ -143,10 +206,178 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleSystem(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"version": s.version,
-		"encoder": s.DetectedEncoder(),
-	})
+	_, ready := s.currentBins()
+	s.updateMu.Lock()
+	upd := s.lastUpdate
+	updating := s.updateRunning
+	s.updateMu.Unlock()
+
+	resp := map[string]any{
+		"version":     s.version,
+		"os":          runtime.GOOS,
+		"ffmpegReady": ready,
+		"updating":    updating,
+		"encoder":     s.DetectedEncoder(),
+	}
+	if upd != nil {
+		resp["update"] = upd
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	info, err := updater.CheckUpdate(r.Context(), s.version, updater.RepoName())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.updateMu.Lock()
+	s.lastUpdate = &info
+	s.updateMu.Unlock()
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	if s.IsJobRunning() {
+		writeError(w, http.StatusConflict, "Сейчас идёт конвертация. Остановите её или дождитесь завершения.")
+		return
+	}
+
+	s.updateMu.Lock()
+	if s.updateRunning {
+		s.updateMu.Unlock()
+		writeError(w, http.StatusConflict, "Обновление уже выполняется")
+		return
+	}
+	cached := s.lastUpdate
+	s.updateRunning = true
+	s.updateMu.Unlock()
+
+	var info updater.ReleaseInfo
+	if cached != nil && cached.DownloadURL != "" {
+		info = *cached
+	} else {
+		var err error
+		info, err = updater.CheckUpdate(r.Context(), s.version, updater.RepoName())
+		if err != nil {
+			s.updateMu.Lock()
+			s.updateRunning = false
+			s.updateMu.Unlock()
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+	}
+
+	if !info.CanSelfUpdate {
+		s.updateMu.Lock()
+		s.updateRunning = false
+		s.updateMu.Unlock()
+		writeError(w, http.StatusBadRequest, "Автообновление доступно только в релизной сборке Windows")
+		return
+	}
+
+	go func() {
+		s.broadcastEvent(media.JobEvent{
+			Type:    "update_progress",
+			FilePct: 1,
+			Message: "Скачивание " + info.LatestVersion + "…",
+		})
+		exePath, err := updater.ApplyWindowsUpdate(context.Background(), info.DownloadURL, func(done, total int64) {
+			p := 10.0
+			msg := fmt.Sprintf("Скачивание: %.1f МБ", float64(done)/(1024*1024))
+			if total > 0 {
+				p = (float64(done) / float64(total)) * 100.0
+				msg = fmt.Sprintf("Скачивание %s: %.1f / %.1f МБ", info.LatestVersion, float64(done)/(1024*1024), float64(total)/(1024*1024))
+			}
+			s.broadcastEvent(media.JobEvent{
+				Type:    "update_progress",
+				FilePct: p,
+				Message: msg,
+			})
+		})
+		if err != nil {
+			s.updateMu.Lock()
+			s.updateRunning = false
+			s.updateMu.Unlock()
+			s.broadcastEvent(media.JobEvent{
+				Type:    "update_error",
+				Message: err.Error(),
+			})
+			return
+		}
+
+		s.broadcastEvent(media.JobEvent{
+			Type:    "update_restarting",
+			FilePct: 100,
+			Message: "Обновление установлено. Перезапуск…",
+		})
+		time.Sleep(350 * time.Millisecond)
+		s.updateMu.Lock()
+		cb := s.onRestart
+		s.updateMu.Unlock()
+		if cb != nil {
+			cb(exePath)
+		}
+	}()
+
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": info.LatestVersion})
+}
+
+func (s *Server) handleFFmpegDownload(w http.ResponseWriter, _ *http.Request) {
+	if _, ready := s.currentBins(); ready {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "alreadyReady": true})
+		return
+	}
+	if runtime.GOOS != "windows" {
+		writeError(w, http.StatusBadRequest, "Автозагрузка FFmpeg доступна только на Windows. Установите ffmpeg через пакетный менеджер.")
+		return
+	}
+
+	s.updateMu.Lock()
+	if s.ffmpegRunning {
+		s.updateMu.Unlock()
+		writeError(w, http.StatusConflict, "Загрузка FFmpeg уже идёт")
+		return
+	}
+	s.ffmpegRunning = true
+	s.updateMu.Unlock()
+
+	exe, err := os.Executable()
+	binDir := "bin"
+	if err == nil {
+		binDir = filepath.Join(filepath.Dir(exe), "bin")
+	}
+
+	go func() {
+		defer func() {
+			s.updateMu.Lock()
+			s.ffmpegRunning = false
+			s.updateMu.Unlock()
+		}()
+		bins, err := updater.DownloadFFmpegWindows(context.Background(), binDir, func(p float64, msg string) {
+			s.broadcastEvent(media.JobEvent{
+				Type:    "ffmpeg_progress",
+				FilePct: p,
+				Message: msg,
+			})
+		})
+		if err != nil {
+			s.broadcastEvent(media.JobEvent{
+				Type:    "ffmpeg_error",
+				Message: err.Error(),
+			})
+			return
+		}
+		s.SetBinaries(bins)
+		enc := s.DetectedEncoder()
+		s.broadcastEvent(media.JobEvent{
+			Type:    "ffmpeg_ready",
+			FilePct: 100,
+			Message: "FFmpeg установлен (" + enc.Label + ")",
+		})
+	}()
+
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleReveal(w http.ResponseWriter, r *http.Request) {
@@ -256,7 +487,12 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	files, isDir, err := media.Scan(r.Context(), s.bins.FFprobe, body.Path)
+	bins, ok := s.currentBins()
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "FFmpeg не установлен")
+		return
+	}
+	files, isDir, err := media.Scan(r.Context(), bins.FFprobe, body.Path)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -296,7 +532,12 @@ func (s *Server) handlePreviewFrame(w http.ResponseWriter, r *http.Request) {
 	s.previewMu.Unlock()
 	defer cancel()
 
-	jpg, geom, err := media.RenderPreviewFrame(ctx, s.bins, body.Path, body.Time, body.Settings)
+	bins, ok := s.currentBins()
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "FFmpeg не установлен")
+		return
+	}
+	jpg, geom, err := media.RenderPreviewFrame(ctx, bins, body.Path, body.Time, body.Settings)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			w.WriteHeader(499)
@@ -340,7 +581,12 @@ func (s *Server) handlePreviewClip(w http.ResponseWriter, r *http.Request) {
 	s.clipMu.Unlock()
 	defer cancel()
 
-	geom, err := media.RenderPreviewClip(ctx, s.bins, body.Path, body.Time, body.Settings, outPath)
+	bins, ok := s.currentBins()
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "FFmpeg не установлен")
+		return
+	}
+	geom, err := media.RenderPreviewClip(ctx, bins, body.Path, body.Time, body.Settings, outPath)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			w.WriteHeader(499)
@@ -381,10 +627,23 @@ func (s *Server) handleStartJob(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Settings.Sanitize()
 
+	bins, ok := s.currentBins()
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "FFmpeg не установлен")
+		return
+	}
+	s.updateMu.Lock()
+	updating := s.updateRunning
+	s.updateMu.Unlock()
+	if updating {
+		writeError(w, http.StatusConflict, "Идёт обновление программы — подождите перезапуска")
+		return
+	}
+
 	// Fill missing probe fields if an API caller supplied only file paths.
 	for i := range req.Files {
 		if req.Files[i].Width <= 0 || req.Files[i].Height <= 0 || req.Files[i].Duration <= 0 {
-			probed, err := media.ProbeFile(r.Context(), s.bins.FFprobe, req.Files[i].Path)
+			probed, err := media.ProbeFile(r.Context(), bins.FFprobe, req.Files[i].Path)
 			if err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
@@ -417,9 +676,9 @@ func (s *Server) handleStartJob(w http.ResponseWriter, r *http.Request) {
 		}()
 
 		if req.Settings.Mode == "concat" {
-			media.RunConcat(ctx, s.bins, req, s.broadcastEvent)
+			media.RunConcat(ctx, bins, req, s.broadcastEvent)
 		} else {
-			media.RunBatch(ctx, s.bins, req, s.broadcastEvent)
+			media.RunBatch(ctx, bins, req, s.broadcastEvent)
 		}
 	}()
 

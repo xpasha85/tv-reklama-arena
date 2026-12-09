@@ -16,6 +16,7 @@ import (
 	"arena-converter/internal/media"
 	"arena-converter/internal/server"
 	"arena-converter/internal/tray"
+	"arena-converter/internal/updater"
 )
 
 const defaultAddr = "127.0.0.1:17842"
@@ -24,7 +25,10 @@ const defaultAddr = "127.0.0.1:17842"
 var appVersion = "dev"
 
 func main() {
+	updater.CleanupOldBinary()
+
 	noBrowserFlag := flag.Bool("no-browser", false, "do not auto-open browser")
+	restartingFlag := flag.Bool("restarting", false, "wait briefly for previous instance to release port")
 	flag.Parse()
 
 	noBrowser := *noBrowserFlag || os.Getenv("ARENA_NO_BROWSER") == "1"
@@ -34,7 +38,7 @@ func main() {
 	}
 	baseURL := "http://" + addr
 
-	ln, err := net.Listen("tcp", addr)
+	ln, err := listenWithRetry(addr, *restartingFlag)
 	if err != nil {
 		if isAlreadyRunning(baseURL) {
 			if !noBrowser {
@@ -47,8 +51,7 @@ func main() {
 
 	bins, err := media.Resolve()
 	if err != nil {
-		_ = ln.Close()
-		log.Fatalf("ошибка ffmpeg/ffprobe: %v", err)
+		log.Printf("FFmpeg не найден при запуске (%v) — откроется мастер установки в браузере", err)
 	}
 
 	store, err := config.NewStore("")
@@ -57,8 +60,16 @@ func main() {
 		log.Fatalf("ошибка загрузки config.json: %v", err)
 	}
 
+	appCtx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
+
+	var restartExe string
 	srv := server.New(store, bins)
 	srv.SetVersion(appVersion)
+	srv.SetRestartHandler(func(exePath string) {
+		restartExe = exePath
+		cancelApp()
+	})
 	defer srv.Close()
 
 	httpSrv := &http.Server{
@@ -80,9 +91,6 @@ func main() {
 			_ = openBrowser(baseURL)
 		}()
 	}
-
-	appCtx, cancelApp := context.WithCancel(context.Background())
-	defer cancelApp()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
@@ -119,6 +127,25 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)
+
+	if restartExe != "" {
+		_ = updater.SpawnRestart(restartExe)
+	}
+}
+
+func listenWithRetry(addr string, restarting bool) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err == nil || !restarting {
+		return ln, err
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(150 * time.Millisecond)
+		if ln, err = net.Listen("tcp", addr); err == nil {
+			return ln, nil
+		}
+	}
+	return nil, err
 }
 
 func isAlreadyRunning(baseURL string) bool {
