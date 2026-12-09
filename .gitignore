@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+
+# Sample & rendered video files (keep repo lightweight)
+examples/
+output/
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+
+# Build artifacts & portable binaries
+dist/
+bin/
+*.exe
+arena-converter
+
+# Runtime portable config
+config.json
