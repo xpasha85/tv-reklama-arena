@@ -24,6 +24,7 @@ type JobRequest struct {
 	IsDir      bool                   `json:"isDir"`
 	Files      []FileInfo             `json:"files"`
 	Settings   config.ConvertSettings `json:"settings"`
+	Encoder    EncoderInfo            `json:"-"`
 }
 
 // JobEvent is emitted via SSE during conversion.
@@ -207,7 +208,7 @@ func RunBatch(ctx context.Context, bins Binaries, req JobRequest, emit EmitFunc)
 			Index: i, Total: total, FilePct: 0, OverallPct: pct(i, total), Status: "processing",
 		})
 
-		actualBytes, err := convertSingleFile(ctx, bins, f, outPath, req.Settings, func(fp float64) {
+		actualBytes, err := convertSingleFile(ctx, bins, f, outPath, req.Settings, req.Encoder, func(fp float64) {
 			emit(JobEvent{
 				Type: "file_progress", JobID: req.JobID, Path: f.Path, Name: f.Name,
 				Index: i, Total: total, FilePct: fp,
@@ -243,7 +244,7 @@ func RunBatch(ctx context.Context, bins Binaries, req JobRequest, emit EmitFunc)
 	})
 }
 
-func convertSingleFile(ctx context.Context, bins Binaries, f FileInfo, outPath string, cfg config.ConvertSettings, onProgress func(float64)) (int64, error) {
+func convertSingleFile(ctx context.Context, bins Binaries, f FileInfo, outPath string, cfg config.ConvertSettings, enc EncoderInfo, onProgress func(float64)) (int64, error) {
 	geom := ComputeGeometry(f.Aspect, cfg.Position)
 	maskPath, cleanup, err := maybeCreateMask(geom, cfg)
 	if err != nil {
@@ -254,34 +255,30 @@ func convertSingleFile(ctx context.Context, bins Binaries, f FileInfo, outPath s
 	tmpOut := outPath + ".tmp.mp4"
 	_ = os.Remove(tmpOut)
 
-	args := []string{"-y", "-hide_banner", "-loglevel", "error", "-i", f.Path}
+	baseArgs := []string{"-y", "-hide_banner", "-loglevel", "error", "-i", f.Path}
 	if maskPath != "" {
-		args = append(args, "-i", maskPath)
+		baseArgs = append(baseArgs, "-i", maskPath)
 	}
 	graph := BuildVideoFilterGraph(geom, cfg, maskPath != "", cfg.FadeSec, cfg.FadeSec, f.Duration)
-	args = append(args, "-filter_complex", graph, "-map", "[vout]")
+	baseArgs = append(baseArgs, "-filter_complex", graph, "-map", "[vout]")
 
 	if !cfg.Mute && f.HasAudio {
-		args = append(args, "-map", "0:a:0")
+		baseArgs = append(baseArgs, "-map", "0:a:0")
 		if af := buildAudioFadeFilter(cfg.FadeSec, cfg.FadeSec, f.Duration); af != "" {
-			args = append(args, "-af", af)
+			baseArgs = append(baseArgs, "-af", af)
 		}
-		args = append(args, "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k")
+		baseArgs = append(baseArgs, "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k")
 	} else {
-		args = append(args, "-an")
+		baseArgs = append(baseArgs, "-an")
 	}
 
-	args = append(args,
-		"-c:v", "libx264",
-		"-pix_fmt", "yuv420p",
-		"-crf", "18",
-		"-preset", "fast",
+	tailArgs := []string{
 		"-movflags", "+faststart",
-		"-metadata", "comment="+MetaComment,
+		"-metadata", "comment=" + MetaComment,
 		tmpOut,
-	)
+	}
 
-	if err := runFFmpegWithProgress(ctx, bins.FFmpeg, args, f.Duration, onProgress); err != nil {
+	if err := runEncodeWithFallback(ctx, bins.FFmpeg, baseArgs, tailArgs, enc, "final", f.Duration, onProgress); err != nil {
 		_ = os.Remove(tmpOut)
 		return 0, err
 	}
@@ -351,7 +348,7 @@ func RunConcat(ctx context.Context, bins Binaries, req JobRequest, emit EmitFunc
 		})
 
 		segPath := filepath.Join(tmpDir, fmt.Sprintf("seg_%03d.mp4", i))
-		if err := renderNormalizedSegment(ctx, bins, f, segPath, req.Settings, func(fp float64) {
+		if err := renderNormalizedSegment(ctx, bins, f, segPath, req.Settings, req.Encoder, func(fp float64) {
 			emit(JobEvent{
 				Type: "file_progress", JobID: req.JobID, Path: f.Path, Name: f.Name,
 				Index: i, Total: total, FilePct: fp,
@@ -482,17 +479,13 @@ func RunConcat(ctx context.Context, bins Binaries, req JobRequest, emit EmitFunc
 		}
 	}
 
-	args = append(args,
-		"-c:v", "libx264",
-		"-pix_fmt", "yuv420p",
-		"-crf", "18",
-		"-preset", "fast",
+	tailArgs := []string{
 		"-movflags", "+faststart",
-		"-metadata", "comment="+MetaComment,
+		"-metadata", "comment=" + MetaComment,
 		tmpOut,
-	)
+	}
 
-	if err := runFFmpegWithProgress(ctx, bins.FFmpeg, args, totalOutDur, func(fp float64) {
+	if err := runEncodeWithFallback(ctx, bins.FFmpeg, args, tailArgs, req.Encoder, "final", totalOutDur, func(fp float64) {
 		emit(JobEvent{
 			Type: "file_progress", JobID: req.JobID, Name: filepath.Base(outPath),
 			Index: total - 1, Total: total, FilePct: fp,
@@ -527,7 +520,7 @@ func RunConcat(ctx context.Context, bins Binaries, req JobRequest, emit EmitFunc
 	})
 }
 
-func renderNormalizedSegment(ctx context.Context, bins Binaries, f FileInfo, segPath string, cfg config.ConvertSettings, onProgress func(float64)) error {
+func renderNormalizedSegment(ctx context.Context, bins Binaries, f FileInfo, segPath string, cfg config.ConvertSettings, enc EncoderInfo, onProgress func(float64)) error {
 	geom := ComputeGeometry(f.Aspect, cfg.Position)
 	maskPath, cleanup, err := maybeCreateMask(geom, cfg)
 	if err != nil {
@@ -569,15 +562,23 @@ func renderNormalizedSegment(ctx context.Context, bins Binaries, f FileInfo, seg
 		args = append(args, "-an")
 	}
 
-	args = append(args,
-		"-c:v", "libx264",
-		"-pix_fmt", "yuv420p",
-		"-crf", "16",
-		"-preset", "veryfast",
-		segPath,
-	)
+	return runEncodeWithFallback(ctx, bins.FFmpeg, args, []string{segPath}, enc, "segment", f.Duration, onProgress)
+}
 
-	return runFFmpegWithProgress(ctx, bins.FFmpeg, args, f.Duration, onProgress)
+func runEncodeWithFallback(ctx context.Context, ffmpegPath string, baseArgs, tailArgs []string, enc EncoderInfo, profile string, totalDuration float64, onProgress func(float64)) error {
+	buildArgs := func(e EncoderInfo) []string {
+		out := make([]string, 0, len(baseArgs)+12+len(tailArgs))
+		out = append(out, baseArgs...)
+		out = append(out, VideoEncoderArgs(e, profile)...)
+		out = append(out, tailArgs...)
+		return out
+	}
+
+	err := runFFmpegWithProgress(ctx, ffmpegPath, buildArgs(enc), totalDuration, onProgress)
+	if err != nil && enc.Hardware && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		return runFFmpegWithProgress(ctx, ffmpegPath, buildArgs(CPUEncoder()), totalDuration, onProgress)
+	}
+	return err
 }
 
 func runFFmpegWithProgress(ctx context.Context, ffmpegPath string, baseArgs []string, totalDuration float64, onProgress func(float64)) error {

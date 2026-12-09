@@ -63,7 +63,8 @@
     sortDir: {},      // { [key]: true (asc) | false (desc) }
     railTab: "look",  // "look" | "output"
     queueCollapsed: false,
-    lastOutputPath: ""
+    lastOutputPath: "",
+    detectedEncoder: null
   };
 
   const els = {
@@ -140,6 +141,8 @@
     clearOutputDirBtn: document.getElementById("clearOutputDirBtn"),
     muteInput: document.getElementById("muteInput"),
     overwriteInput: document.getElementById("overwriteInput"),
+    encoderBtns: document.querySelectorAll("[data-encoder-mode]"),
+    encoderBadge: document.getElementById("encoderBadge"),
 
     singleFileBar: document.getElementById("singleFileBar"),
     singleFileName: document.getElementById("singleFileName"),
@@ -438,6 +441,9 @@
 
     els.muteInput.checked = Boolean(s.mute);
     els.overwriteInput.checked = Boolean(s.overwrite);
+    const encPref = s.encoder === "cpu" ? "cpu" : "auto";
+    els.encoderBtns.forEach((b) => b.classList.toggle("active", b.dataset.encoderMode === encPref));
+    updateEncoderBadge();
 
     els.startJobLabel.textContent = s.mode === "concat" ? "Склеить в один файл" : "Конвертировать";
     updatePresetButtons();
@@ -1321,6 +1327,12 @@
       state.settings.overwrite = els.overwriteInput.checked;
       onSettingsChanged(false);
     });
+    els.encoderBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.settings.encoder = btn.dataset.encoderMode;
+        onSettingsChanged(false);
+      });
+    });
 
     els.selectAllBtn.addEventListener("click", () => {
       state.files.forEach((f) => { f.selected = true; });
@@ -1361,11 +1373,36 @@
     });
   }
 
+  function updateEncoderBadge() {
+    if (!els.encoderBadge) return;
+    const pref = state.settings && state.settings.encoder === "cpu" ? "cpu" : "auto";
+    if (pref === "cpu") {
+      els.encoderBadge.textContent = "CPU (x264)";
+      return;
+    }
+    if (state.detectedEncoder && state.detectedEncoder.label) {
+      els.encoderBadge.textContent = state.detectedEncoder.label;
+    } else {
+      els.encoderBadge.textContent = "проверка…";
+    }
+  }
+
+  async function loadSystemInfo() {
+    try {
+      const sys = await api("/api/system");
+      if (sys && sys.encoder) {
+        state.detectedEncoder = sys.encoder;
+        updateEncoderBadge();
+      }
+    } catch (_) {}
+  }
+
   async function init() {
     initSegmentedIndicators();
     window.addEventListener("resize", () => requestAnimationFrame(updateSegmentedIndicators));
     bindEvents();
     connectSSE();
+    loadSystemInfo();
     try {
       const cfg = await api("/api/config");
       state.settings = cfg.settings;

@@ -20,9 +20,14 @@ import (
 
 // Server exposes the REST API, SSE stream, and embedded web UI.
 type Server struct {
-	store *config.Store
-	bins  media.Binaries
-	mux   *http.ServeMux
+	store   *config.Store
+	bins    media.Binaries
+	mux     *http.ServeMux
+	version string
+
+	encoderMu   sync.RWMutex
+	hwEncoder   media.EncoderInfo
+	encoderDone chan struct{}
 
 	previewMu     sync.Mutex
 	previewCancel context.CancelFunc
@@ -45,11 +50,43 @@ func New(store *config.Store, bins media.Binaries) *Server {
 		store:           store,
 		bins:            bins,
 		mux:             http.NewServeMux(),
+		version:         "dev",
+		hwEncoder:       media.CPUEncoder(),
+		encoderDone:     make(chan struct{}),
 		previewClipPath: filepath.Join(os.TempDir(), fmt.Sprintf("arena-preview-%d.mp4", os.Getpid())),
 		clients:         make(map[chan []byte]struct{}),
 	}
+	go func() {
+		enc := media.DetectHardwareEncoder(context.Background(), bins.FFmpeg)
+		s.encoderMu.Lock()
+		s.hwEncoder = enc
+		s.encoderMu.Unlock()
+		close(s.encoderDone)
+	}()
 	s.routes()
 	return s
+}
+
+// SetVersion sets the build version reported by /api/health and /api/system.
+func (s *Server) SetVersion(v string) {
+	if v != "" {
+		s.version = v
+	}
+}
+
+// DetectedEncoder waits for background GPU probe to finish and returns the best available encoder.
+func (s *Server) DetectedEncoder() media.EncoderInfo {
+	<-s.encoderDone
+	s.encoderMu.RLock()
+	defer s.encoderMu.RUnlock()
+	return s.hwEncoder
+}
+
+// IsJobRunning reports whether a conversion job is currently active.
+func (s *Server) IsJobRunning() bool {
+	s.jobMu.Lock()
+	defer s.jobMu.Unlock()
+	return s.jobRunning
 }
 
 // Handler returns the HTTP handler.
@@ -83,6 +120,7 @@ func (s *Server) Close() {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/system", s.handleSystem)
 	s.mux.HandleFunc("GET /api/config", s.handleGetConfig)
 	s.mux.HandleFunc("PUT /api/config", s.handlePutConfig)
 	s.mux.HandleFunc("POST /api/presets", s.handleSavePreset)
@@ -101,7 +139,14 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": s.version})
+}
+
+func (s *Server) handleSystem(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version": s.version,
+		"encoder": s.DetectedEncoder(),
+	})
 }
 
 func (s *Server) handleReveal(w http.ResponseWriter, r *http.Request) {
@@ -360,6 +405,7 @@ func (s *Server) handleStartJob(w http.ResponseWriter, r *http.Request) {
 	s.jobMu.Unlock()
 
 	req.JobID = fmt.Sprintf("job-%d", time.Now().UnixNano())
+	req.Encoder = media.SelectEncoder(req.Settings.Encoder, s.DetectedEncoder())
 
 	go func() {
 		defer func() {

@@ -32,6 +32,7 @@ type ConvertSettings struct {
 	OutputName string  `json:"outputName"`
 	OutputDir  string  `json:"outputDir"`
 	Overwrite  bool    `json:"overwrite"`
+	Encoder    string  `json:"encoder"`
 }
 
 // Preset represents a named collection of conversion settings.
@@ -72,6 +73,7 @@ func DefaultSettings() ConvertSettings {
 		OutputName: "merged_arena.mp4",
 		OutputDir:  "",
 		Overwrite:  false,
+		Encoder:    "auto",
 	}
 }
 
@@ -130,6 +132,9 @@ func (s *ConvertSettings) Sanitize() {
 		s.OutputName = "merged_arena.mp4"
 	}
 	s.OutputDir = strings.TrimSpace(s.OutputDir)
+	if s.Encoder != "auto" && s.Encoder != "cpu" {
+		s.Encoder = "auto"
+	}
 }
 
 // Sanitize normalizes Config fields and user presets.
