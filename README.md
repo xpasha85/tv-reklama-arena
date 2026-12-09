@@ -3,10 +3,20 @@
 Локальный конвертер видео под LED-экран арены (**8.32 × 2.72 м**, `2704 × 884 px`, пропорции **`3.06 : 1`**).
 Убирает искажения обычных `16:9` роликов при анаморфном выводе `1920 × 1080` (`1.7206×`), оформляет боковые поля (`Цвет + Feather` или `Ambient`) и устраняет «блыкание» на стыках (`Fade In/Out` или склейка через `xfade`).
 
-## Статус
+## Статус (актуальный релиз: `v0.2.0`)
 
-- **Этап 1 (MVP):** реализован и проверен на `examples/` (Go + встроенный веб-UI + FFmpeg, без внешних Go-зависимостей).
-- **Этап 2 (бэклог):** в [PLAN.md](PLAN.md#6-бэклог-этап-2--после-обкатки-mvp) (картинка/QR на полях, скорость воспроизведения, перенос тем из `zapret-theme-kit`).
+- **Готово:**
+  - Конвертация `1920 × 1080 @ 30 fps` (`Цвет + Feather`, `Ambient`, горизонтальное смещение `-100%..+100%`, `Fade In/Out`, склейка `xfade` + `acrossfade`, защита `arena_anamorphic_3.06`).
+  - **Вкладка «Слои»:** наложение картинок/логотипов/QR-кодов и многострочного текста (со встроенными оффлайн кириллическими шрифтами Montserrat, Oswald, Russo One, Rubik и подложкой), авто-компенсация анаморфа `1.7206×`, сохранение слоёв в пресеты.
+  - **GPU-ускорение:** автодетект `NVIDIA NVENC` / `Intel QuickSync` / `AMD AMF` / `Apple VideoToolbox` с автоматическим откатом на `CPU (x264)`.
+  - **Windows UX:** нативный системный трей, вшитая иконка, авто-докачка FFmpeg при первом запуске (если запущен голый `.exe`), автообновление `ArenaConverter.exe` с GitHub Releases и автосборка релизов через GitHub Actions.
+- **Осталось в бэклоге ([PLAN.md](PLAN.md#6-бэклог-этап-2--после-обкатки-mvp)):** скорость воспроизведения (`0.5× … 2.0×`).
+
+## Установка на Windows
+
+1. Скачайте **`ArenaConverter-windows-full.zip`** со страницы [Releases](https://github.com/xpasha85/tv-reklama-arena/releases) и распакуйте в любую папку.
+2. Запустите `ArenaConverter.exe` — интерфейс откроется в браузере, значок появится в системном трее.
+3. Обновления устанавливаются прямо из интерфейса (бейдж версии справа сверху) или через меню трея — скачивается только `ArenaConverter.exe` (~8 МБ) без перекачки FFmpeg.
 
 ## Быстрый запуск (macOS / разработка)
 
@@ -54,13 +64,16 @@ go test -v ./...
 
 ## Структура проекта
 
-- `cmd/arena-converter/` — точка входа, single-instance, открытие браузера.
-- `internal/config/` — портативный `config.json`, встроенные и пользовательские пресеты.
-- `internal/dialog/` — нативные диалоги выбора папки/файла (macOS `osascript`, Windows PowerShell без окна `cmd`).
-- `internal/media/` — поиск FFmpeg, `ffprobe`-сканирование, геометрия `3.06:1`, PNG-маска feather, `batch` и двухпроходный `concat` (`xfade` + `acrossfade`).
+- `cmd/arena-converter/` — точка входа, single-instance, открытие браузера, вшитая иконка `rsrc_windows_amd64.syso`.
+- `internal/config/` — портативный `config.json`, встроенные и пользовательские пресеты (включая слои и GPU-настройку).
+- `internal/dialog/` — нативные диалоги выбора папки/видео/картинки и «Показать в папке» (`RevealPath`).
+- `internal/media/` — поиск FFmpeg, автодетект GPU-кодеков, `ffprobe`-сканирование, геометрия `3.06:1`, PNG-маска feather, композиция слоёв, `batch` и двухпроходный `concat` (`xfade` + `acrossfade`).
+- `internal/tray/` — нативный системный трей Windows на WinAPI (без CGO).
+- `internal/updater/` — проверка и самообновление с GitHub Releases + автозагрузка FFmpeg на Windows.
 - `internal/server/` — REST API, SSE `/api/events`, раздача встроенного UI.
-- `web/` — `index.html`, `styles.css`, `app.js`, `embed.go` (`//go:embed`).
-- `scripts/build-windows.sh` — кросс-компиляция под Windows amd64.
+- `web/` — `index.html`, `styles.css`, `app.js`, `favicon.svg`, `fonts/*.woff2`, `embed.go` (`//go:embed`).
+- `scripts/` — `build-windows.sh` (кросс-компиляция Windows amd64) и `gen-icon/` (генератор `.ico`/`.syso`/`favicon.svg`).
+- `.github/workflows/release.yml` — автосборка Windows-релизов с FFmpeg по тегу `v*`.
 
 ## Документация
 
