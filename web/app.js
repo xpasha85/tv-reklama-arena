@@ -248,7 +248,58 @@
     }
   }
 
+  function updateAllRangeFills() {
+    document.querySelectorAll('input[type="range"]').forEach(updateRangeFill);
+  }
+
+  function updateRangeFill(input) {
+    const min = Number(input.min || 0);
+    const max = Number(input.max || 100);
+    const val = Number(input.value || 0);
+    const span = max - min || 1;
+    const pct = Math.max(0, Math.min(100, ((val - min) / span) * 100));
+    if (min < 0 && max > 0) {
+      const zeroPct = ((0 - min) / span) * 100;
+      input.style.setProperty("--fill-start", `${Math.min(zeroPct, pct)}%`);
+      input.style.setProperty("--fill-end", `${Math.max(zeroPct, pct)}%`);
+    } else {
+      input.style.setProperty("--fill-start", "0%");
+      input.style.setProperty("--fill-end", `${pct}%`);
+    }
+  }
+
+  function initSegmentedIndicators() {
+    document.querySelectorAll(".segmented").forEach((group) => {
+      if (group.querySelector(".seg-indicator")) return;
+      const ind = document.createElement("span");
+      ind.className = "seg-indicator";
+      ind.setAttribute("aria-hidden", "true");
+      group.prepend(ind);
+      group.classList.add("has-indicator");
+    });
+    updateSegmentedIndicators();
+  }
+
+  function updateSegmentedIndicators() {
+    document.querySelectorAll(".segmented.has-indicator").forEach((group) => {
+      const ind = group.querySelector(".seg-indicator");
+      const active = group.querySelector(".seg-btn.active");
+      if (!ind) return;
+      if (!active || active.disabled || group.offsetParent === null) {
+        ind.style.opacity = "0";
+        return;
+      }
+      ind.style.opacity = "1";
+      ind.style.width = `${active.offsetWidth}px`;
+      ind.style.transform = `translateX(${active.offsetLeft}px)`;
+    });
+  }
+
   function applyTheme(theme, persist = false) {
+    if (persist) {
+      document.documentElement.classList.add("theme-anim");
+      setTimeout(() => document.documentElement.classList.remove("theme-anim"), 280);
+    }
     state.theme = theme || "system";
     const metaVal = state.theme === "light" || state.theme === "dark" ? state.theme : "light dark";
     els.themeMeta.content = metaVal;
@@ -262,6 +313,7 @@
     els.themeBtns.forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.themeOpt === state.theme);
     });
+    requestAnimationFrame(updateSegmentedIndicators);
     if (persist) scheduleConfigSave();
   }
 
@@ -274,6 +326,7 @@
     });
     els.tabLook.hidden = tab !== "look";
     els.tabOutput.hidden = tab !== "output";
+    requestAnimationFrame(updateSegmentedIndicators);
   }
 
   function syncPreviewModeUI() {
@@ -283,6 +336,7 @@
     els.timeSliderLabel.textContent = isFrame ? "Момент кадра" : "Старт превью";
     els.clipPlayPauseBtn.hidden = isFrame || state.activeIndex < 0;
     syncClipPlayPauseIcon();
+    requestAnimationFrame(updateSegmentedIndicators);
   }
 
   function syncClipPlayPauseIcon() {
@@ -388,6 +442,8 @@
     els.startJobLabel.textContent = s.mode === "concat" ? "Склеить в один файл" : "Конвертировать";
     updatePresetButtons();
     updateSingleFileBar();
+    updateAllRangeFills();
+    requestAnimationFrame(updateSegmentedIndicators);
   }
 
   function scheduleConfigSave() {
@@ -550,6 +606,7 @@
       state.previewTime = Number(Math.min(2.0, f.duration * 0.25).toFixed(1));
     }
     els.timeSlider.value = String(state.previewTime);
+    updateRangeFill(els.timeSlider);
     updateTimeDisplay(f);
     els.timeSlider.disabled = false;
     els.renderFrameBtn.disabled = false;
@@ -558,6 +615,7 @@
     els.previewMetaText.textContent = `${f.width}×${f.height} · ${Math.round(f.fps)} fps`;
 
     renderFilesView();
+    requestAnimationFrame(updateSegmentedIndicators);
     if (state.previewMode === "clip") {
       requestPreviewClip();
     } else {
@@ -1048,6 +1106,7 @@
 
     els.timeSlider.addEventListener("input", () => {
       state.previewTime = Number(els.timeSlider.value);
+      updateRangeFill(els.timeSlider);
       updateTimeDisplay(state.files[state.activeIndex]);
       schedulePreview();
     });
@@ -1303,6 +1362,8 @@
   }
 
   async function init() {
+    initSegmentedIndicators();
+    window.addEventListener("resize", () => requestAnimationFrame(updateSegmentedIndicators));
     bindEvents();
     connectSSE();
     try {
@@ -1313,6 +1374,8 @@
       renderPresetsSelect();
       syncUIFromSettings();
       renderFilesView();
+      updateAllRangeFills();
+      requestAnimationFrame(updateSegmentedIndicators);
     } catch (err) {
       showBanner(`Не удалось загрузить настройки: ${err.message}`, "error");
     }
