@@ -16,6 +16,29 @@ var (
 	ErrNotFound      = errors.New("пресет не найден")
 )
 
+// Layer represents an image (logo/QR) or text overlay composited on top of the frame.
+type Layer struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"` // "image" | "text"
+	Enabled   bool   `json:"enabled"`
+	Name      string `json:"name"`
+	ImagePath string `json:"imagePath,omitempty"`
+	Text       string `json:"text,omitempty"`
+	FontFamily string `json:"fontFamily,omitempty"`
+	FontSize   int    `json:"fontSize,omitempty"`
+	TextColor string `json:"textColor,omitempty"`
+	BgEnabled bool   `json:"bgEnabled,omitempty"`
+	BgColor   string `json:"bgColor,omitempty"`
+	BgOpacity int    `json:"bgOpacity,omitempty"`
+	Bold      bool   `json:"bold,omitempty"`
+	Align     string `json:"align,omitempty"` // "left" | "center" | "right"
+	X         int    `json:"x"`               // 0..100 (% across width)
+	Y         int    `json:"y"`               // 0..100 (% across height)
+	Scale     int    `json:"scale"`           // 5..100 (% of frame height, used for image)
+	Opacity   int    `json:"opacity"`         // 0..100
+	TextPNG   string `json:"textPng,omitempty"` // transient data URL for text rendering, stripped on persist
+}
+
 // ConvertSettings holds all video conversion and layout parameters.
 type ConvertSettings struct {
 	BgMode     string  `json:"bgMode"`
@@ -33,6 +56,7 @@ type ConvertSettings struct {
 	OutputDir  string  `json:"outputDir"`
 	Overwrite  bool    `json:"overwrite"`
 	Encoder    string  `json:"encoder"`
+	Layers     []Layer `json:"layers"`
 }
 
 // Preset represents a named collection of conversion settings.
@@ -74,6 +98,7 @@ func DefaultSettings() ConvertSettings {
 		OutputDir:  "",
 		Overwrite:  false,
 		Encoder:    "auto",
+		Layers:     []Layer{},
 	}
 }
 
@@ -134,6 +159,53 @@ func (s *ConvertSettings) Sanitize() {
 	s.OutputDir = strings.TrimSpace(s.OutputDir)
 	if s.Encoder != "auto" && s.Encoder != "cpu" {
 		s.Encoder = "auto"
+	}
+	cleanLayers := make([]Layer, 0, len(s.Layers))
+	for _, l := range s.Layers {
+		if l.Type != "image" && l.Type != "text" {
+			continue
+		}
+		l.ID = strings.TrimSpace(l.ID)
+		l.Name = strings.TrimSpace(l.Name)
+		l.ImagePath = strings.TrimSpace(l.ImagePath)
+		l.FontFamily = strings.TrimSpace(l.FontFamily)
+		if l.FontFamily == "" {
+			l.FontFamily = "Montserrat"
+		}
+		if l.FontSize == 0 {
+			l.FontSize = 54
+		}
+		l.FontSize = clampInt(l.FontSize, 20, 180)
+		if !isValidHexColor(l.TextColor) {
+			l.TextColor = "#ffffff"
+		} else {
+			l.TextColor = strings.ToLower(l.TextColor)
+		}
+		if !isValidHexColor(l.BgColor) {
+			l.BgColor = "#000000"
+		} else {
+			l.BgColor = strings.ToLower(l.BgColor)
+		}
+		l.BgOpacity = clampInt(l.BgOpacity, 0, 100)
+		if l.Align != "left" && l.Align != "center" && l.Align != "right" {
+			l.Align = "center"
+		}
+		l.X = clampInt(l.X, 0, 100)
+		l.Y = clampInt(l.Y, 0, 100)
+		if l.Scale == 0 {
+			l.Scale = 35
+		}
+		l.Scale = clampInt(l.Scale, 5, 100)
+		l.Opacity = clampInt(l.Opacity, 0, 100)
+		cleanLayers = append(cleanLayers, l)
+	}
+	s.Layers = cleanLayers
+}
+
+// StripTransient clears transient render payloads (like TextPNG) before saving to disk.
+func (s *ConvertSettings) StripTransient() {
+	for i := range s.Layers {
+		s.Layers[i].TextPNG = ""
 	}
 }
 
@@ -236,6 +308,7 @@ func (s *Store) Update(theme string, settings ConvertSettings) (Response, error)
 	}
 	next.Settings = settings
 	next.Sanitize()
+	next.Settings.StripTransient()
 
 	if err := s.writeLocked(next); err != nil {
 		return Response{}, err
@@ -258,6 +331,7 @@ func (s *Store) SavePreset(name string, settings ConvertSettings) (Response, err
 	}
 
 	settings.Sanitize()
+	settings.StripTransient()
 	next := s.cfg
 	next.UserPresets = append([]Preset(nil), s.cfg.UserPresets...)
 

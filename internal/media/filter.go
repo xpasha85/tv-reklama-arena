@@ -114,6 +114,11 @@ func NeedsFeather(geom Geometry, cfg config.ConvertSettings) (left, right bool) 
 
 // BuildVideoFilterGraph builds the FFmpeg -filter_complex graph ending in [vout].
 func BuildVideoFilterGraph(geom Geometry, cfg config.ConvertSettings, hasMask bool, fadeIn, fadeOut, duration float64) string {
+	return BuildVideoFilterGraphWithLayers(geom, cfg, hasMask, nil, 0, fadeIn, fadeOut, duration)
+}
+
+// BuildVideoFilterGraphWithLayers builds the FFmpeg -filter_complex graph with optional image/text overlay layers.
+func BuildVideoFilterGraphWithLayers(geom Geometry, cfg config.ConvertSettings, hasMask bool, layers []PreparedLayer, firstLayerInputIdx int, fadeIn, fadeOut, duration float64) string {
 	var parts []string
 
 	if geom.Ultrawide {
@@ -154,6 +159,38 @@ func BuildVideoFilterGraph(geom Geometry, cfg config.ConvertSettings, hasMask bo
 		parts = append(parts, fmt.Sprintf("[bg][fg]overlay=x=%d:y=0:shortest=1:format=auto,format=yuv420p[vbase]", geom.XOffset))
 	}
 
+	curStream := "vbase"
+	for i, l := range layers {
+		inIdx := firstLayerInputIdx + i
+		var scaleExpr string
+		if l.Type == "text" {
+			scaleExpr = fmt.Sprintf("[%d:v]scale=w='min(%d,max(2,trunc(iw/%.4f/2)*2))':h='min(%d,ih)':flags=lanczos,format=rgba",
+				inIdx, OutWidth, Stretch, OutHeight)
+		} else {
+			targetH := evenRound(float64(OutHeight) * float64(l.Scale) / 100.0)
+			if targetH < 2 {
+				targetH = 2
+			} else if targetH > OutHeight {
+				targetH = OutHeight
+			}
+			scaleExpr = fmt.Sprintf("[%d:v]scale=w='min(%d,max(2,trunc(iw*(%d/ih)/%.4f/2)*2))':h=%d:flags=lanczos,format=rgba",
+				inIdx, OutWidth, targetH, Stretch, targetH)
+		}
+		if l.Opacity < 100 {
+			scaleExpr += fmt.Sprintf(",colorchannelmixer=aa=%.3f", float64(l.Opacity)/100.0)
+		}
+		ovPad := fmt.Sprintf("ov_%d", i)
+		nextStream := fmt.Sprintf("vl_%d", i)
+		parts = append(parts, fmt.Sprintf("%s[%s]", scaleExpr, ovPad))
+		parts = append(parts, fmt.Sprintf("[%s][%s]overlay=x='(W-w)*%.4f':y='(H-h)*%.4f':format=auto[%s]",
+			curStream, ovPad, float64(l.X)/100.0, float64(l.Y)/100.0, nextStream))
+		curStream = nextStream
+	}
+	if len(layers) > 0 {
+		parts = append(parts, fmt.Sprintf("[%s]format=yuv420p[vcomp]", curStream))
+		curStream = "vcomp"
+	}
+
 	fIn, fOut := clampFades(fadeIn, fadeOut, duration)
 	var fadeFilters []string
 	if fIn > 0.05 {
@@ -163,9 +200,9 @@ func BuildVideoFilterGraph(geom Geometry, cfg config.ConvertSettings, hasMask bo
 		fadeFilters = append(fadeFilters, fmt.Sprintf("fade=t=out:st=%.3f:d=%.2f", duration-fOut, fOut))
 	}
 	if len(fadeFilters) > 0 {
-		parts = append(parts, fmt.Sprintf("[vbase]%s[vout]", strings.Join(fadeFilters, ",")))
+		parts = append(parts, fmt.Sprintf("[%s]%s[vout]", curStream, strings.Join(fadeFilters, ",")))
 	} else {
-		parts = append(parts, "[vbase]null[vout]")
+		parts = append(parts, fmt.Sprintf("[%s]null[vout]", curStream))
 	}
 
 	return strings.Join(parts, ";")

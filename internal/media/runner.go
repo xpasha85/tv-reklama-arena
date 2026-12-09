@@ -67,15 +67,28 @@ func RenderPreviewFrame(ctx context.Context, bins Binaries, filePath string, tim
 	}
 	defer cleanup()
 
+	layers, cleanupLayers, err := PrepareLayers(cfg.Layers)
+	if err != nil {
+		return nil, geom, err
+	}
+	defer cleanupLayers()
+
 	args := []string{
 		"-hide_banner", "-loglevel", "error",
 		"-ss", fmt.Sprintf("%.3f", timeSec),
 		"-i", filePath,
 	}
+	nextInputIdx := 1
 	if maskPath != "" {
 		args = append(args, "-i", maskPath)
+		nextInputIdx++
 	}
-	graph := BuildVideoFilterGraph(geom, cfg, maskPath != "", 0, 0, info.Duration)
+	firstLayerIdx := nextInputIdx
+	for _, l := range layers {
+		args = append(args, "-i", l.InputPath)
+		nextInputIdx++
+	}
+	graph := BuildVideoFilterGraphWithLayers(geom, cfg, maskPath != "", layers, firstLayerIdx, 0, 0, info.Duration)
 	args = append(args,
 		"-filter_complex", graph,
 		"-map", "[vout]",
@@ -118,6 +131,12 @@ func RenderPreviewClip(ctx context.Context, bins Binaries, filePath string, time
 	}
 	defer cleanup()
 
+	layers, cleanupLayers, err := PrepareLayers(cfg.Layers)
+	if err != nil {
+		return geom, err
+	}
+	defer cleanupLayers()
+
 	tmpOut := outPath + ".tmp.mp4"
 	_ = os.Remove(tmpOut)
 
@@ -127,10 +146,17 @@ func RenderPreviewClip(ctx context.Context, bins Binaries, filePath string, time
 		"-t", "3",
 		"-i", filePath,
 	}
+	nextInputIdx := 1
 	if maskPath != "" {
 		args = append(args, "-i", maskPath)
+		nextInputIdx++
 	}
-	graph := BuildVideoFilterGraph(geom, cfg, maskPath != "", 0, 0, 3.0)
+	firstLayerIdx := nextInputIdx
+	for _, l := range layers {
+		args = append(args, "-i", l.InputPath)
+		nextInputIdx++
+	}
+	graph := BuildVideoFilterGraphWithLayers(geom, cfg, maskPath != "", layers, firstLayerIdx, 0, 0, 3.0)
 	args = append(args,
 		"-filter_complex", graph,
 		"-map", "[vout]",
@@ -252,14 +278,27 @@ func convertSingleFile(ctx context.Context, bins Binaries, f FileInfo, outPath s
 	}
 	defer cleanup()
 
+	layers, cleanupLayers, err := PrepareLayers(cfg.Layers)
+	if err != nil {
+		return 0, err
+	}
+	defer cleanupLayers()
+
 	tmpOut := outPath + ".tmp.mp4"
 	_ = os.Remove(tmpOut)
 
 	baseArgs := []string{"-y", "-hide_banner", "-loglevel", "error", "-i", f.Path}
+	nextInputIdx := 1
 	if maskPath != "" {
 		baseArgs = append(baseArgs, "-i", maskPath)
+		nextInputIdx++
 	}
-	graph := BuildVideoFilterGraph(geom, cfg, maskPath != "", cfg.FadeSec, cfg.FadeSec, f.Duration)
+	firstLayerIdx := nextInputIdx
+	for _, l := range layers {
+		baseArgs = append(baseArgs, "-i", l.InputPath)
+		nextInputIdx++
+	}
+	graph := BuildVideoFilterGraphWithLayers(geom, cfg, maskPath != "", layers, firstLayerIdx, cfg.FadeSec, cfg.FadeSec, f.Duration)
 	baseArgs = append(baseArgs, "-filter_complex", graph, "-map", "[vout]")
 
 	if !cfg.Mute && f.HasAudio {
@@ -528,6 +567,12 @@ func renderNormalizedSegment(ctx context.Context, bins Binaries, f FileInfo, seg
 	}
 	defer cleanup()
 
+	layers, cleanupLayers, err := PrepareLayers(cfg.Layers)
+	if err != nil {
+		return err
+	}
+	defer cleanupLayers()
+
 	args := []string{"-y", "-hide_banner", "-loglevel", "error", "-i", f.Path}
 	nextInputIdx := 1
 	if maskPath != "" {
@@ -539,9 +584,16 @@ func renderNormalizedSegment(ctx context.Context, bins Binaries, f FileInfo, seg
 	if !cfg.Mute && !f.HasAudio {
 		args = append(args, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo")
 		anullIdx = nextInputIdx
+		nextInputIdx++
 	}
 
-	graph := BuildVideoFilterGraph(geom, cfg, maskPath != "", 0, 0, f.Duration)
+	firstLayerIdx := nextInputIdx
+	for _, l := range layers {
+		args = append(args, "-i", l.InputPath)
+		nextInputIdx++
+	}
+
+	graph := BuildVideoFilterGraphWithLayers(geom, cfg, maskPath != "", layers, firstLayerIdx, 0, 0, f.Duration)
 	args = append(args, "-filter_complex", graph, "-map", "[vout]")
 
 	if !cfg.Mute {

@@ -40,6 +40,9 @@
     infoCircle: ["circle:12:12:10", "M12 16v-4", "M12 8h.01"],
     minus: ["M5 12h14"],
     plus: ["M5 12h14", "M12 5v14"],
+    image: ["M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", "circle:9:9:2", "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"],
+    type: ["M4 7V4h16v3", "M9 20h6", "M12 4v16"],
+    trash: ["M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"],
     folderOpen: [
       "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
     ]
@@ -63,7 +66,8 @@
     dragIndex: -1,
     activeSort: null, // "name" | "date" | "duration" | "size" | null
     sortDir: {},      // { [key]: true (asc) | false (desc) }
-    railTab: "look",  // "look" | "output"
+    railTab: "look",  // "look" | "layers" | "output"
+    selectedLayerId: null,
     queueCollapsed: false,
     lastOutputPath: "",
     detectedEncoder: null,
@@ -85,7 +89,39 @@
     studioMain: document.querySelector(".studio-main"),
     railBtns: document.querySelectorAll("[data-rail-tab]"),
     tabLook: document.getElementById("tabLook"),
+    tabLayers: document.getElementById("tabLayers"),
     tabOutput: document.getElementById("tabOutput"),
+
+    addImageLayerBtn: document.getElementById("addImageLayerBtn"),
+    addTextLayerBtn: document.getElementById("addTextLayerBtn"),
+    layersList: document.getElementById("layersList"),
+    layerEditor: document.getElementById("layerEditor"),
+    layerImageFields: document.getElementById("layerImageFields"),
+    changeLayerImageBtn: document.getElementById("changeLayerImageBtn"),
+    layerImagePathText: document.getElementById("layerImagePathText"),
+    layerScaleInput: document.getElementById("layerScaleInput"),
+    layerScaleVal: document.getElementById("layerScaleVal"),
+    layerTextFields: document.getElementById("layerTextFields"),
+    layerTextInput: document.getElementById("layerTextInput"),
+    layerFontSelect: document.getElementById("layerFontSelect"),
+    layerFontSizeInput: document.getElementById("layerFontSizeInput"),
+    layerFontSizeVal: document.getElementById("layerFontSizeVal"),
+    layerTextColorInput: document.getElementById("layerTextColorInput"),
+    layerBoldInput: document.getElementById("layerBoldInput"),
+    layerAlignBtns: document.querySelectorAll(".layer-align-btn"),
+    layerBgEnabledInput: document.getElementById("layerBgEnabledInput"),
+    layerBgColorInput: document.getElementById("layerBgColorInput"),
+    layerBgOpacityRow: document.getElementById("layerBgOpacityRow"),
+    layerBgOpacityInput: document.getElementById("layerBgOpacityInput"),
+    layerBgOpacityVal: document.getElementById("layerBgOpacityVal"),
+    layerXInput: document.getElementById("layerXInput"),
+    layerXVal: document.getElementById("layerXVal"),
+    layerQxBtns: document.querySelectorAll(".layer-qx-btn"),
+    layerYInput: document.getElementById("layerYInput"),
+    layerYVal: document.getElementById("layerYVal"),
+    layerQyBtns: document.querySelectorAll(".layer-qy-btn"),
+    layerOpacityInput: document.getElementById("layerOpacityInput"),
+    layerOpacityVal: document.getElementById("layerOpacityVal"),
 
     previewFileName: document.getElementById("previewFileName"),
     previewMetaText: document.getElementById("previewMetaText"),
@@ -417,6 +453,7 @@
       btn.setAttribute("aria-selected", String(active));
     });
     els.tabLook.hidden = tab !== "look";
+    els.tabLayers.hidden = tab !== "layers";
     els.tabOutput.hidden = tab !== "output";
     requestAnimationFrame(updateSegmentedIndicators);
   }
@@ -474,8 +511,268 @@
       s.mode === ps.mode &&
       Number(s.fadeSec) === Number(ps.fadeSec) &&
       Number(s.xfadeSec) === Number(ps.xfadeSec) &&
-      Boolean(s.mute) === Boolean(ps.mute)
+      Boolean(s.mute) === Boolean(ps.mute) &&
+      normalizeLayersForCompare(s.layers) === normalizeLayersForCompare(ps.layers)
     );
+  }
+
+  function normalizeLayersForCompare(layers) {
+    if (!Array.isArray(layers) || layers.length === 0) return "[]";
+    return JSON.stringify(layers.map((l) => ({ ...l, textPng: undefined })));
+  }
+
+  function getSelectedLayer() {
+    if (!state.settings || !Array.isArray(state.settings.layers)) return null;
+    return state.settings.layers.find((l) => l.id === state.selectedLayerId) || null;
+  }
+
+  function resolveCanvasFontFamily(family) {
+    switch (family) {
+      case "Montserrat":
+        return '"Montserrat", sans-serif';
+      case "Oswald":
+        return '"Oswald", sans-serif';
+      case "Russo One":
+        return '"Russo One", sans-serif';
+      case "Rubik":
+        return '"Rubik", sans-serif';
+      case "Impact":
+        return 'Impact, "Arial Black", sans-serif';
+      case "Arial":
+        return 'Arial, "Helvetica Neue", sans-serif';
+      case "Georgia":
+        return 'Georgia, "Times New Roman", serif';
+      default:
+        return '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+    }
+  }
+
+  function preloadBundledFonts() {
+    if (!document.fonts || typeof document.fonts.load !== "function") return;
+    [
+      '500 48px "Montserrat"',
+      '700 48px "Montserrat"',
+      '500 48px "Oswald"',
+      '700 48px "Oswald"',
+      '400 48px "Russo One"',
+      '500 48px "Rubik"',
+      '700 48px "Rubik"'
+    ].forEach((spec) => {
+      document.fonts.load(spec, "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789").catch(() => {});
+    });
+  }
+
+  function renderTextLayerPNG(layer) {
+    const text = (layer.text || "").trimEnd();
+    if (!text) return "";
+    const lines = text.split(/\r?\n/);
+    const fontSize = Math.max(20, Math.min(180, Number(layer.fontSize) || 56));
+    const lineHeight = Math.round(fontSize * 1.25);
+    const weight = layer.bold ? "700" : "500";
+    const family = resolveCanvasFontFamily(layer.fontFamily || "Montserrat");
+    const font = `${weight} ${fontSize}px ${family}`;
+
+    const measureCanvas = document.createElement("canvas");
+    const mctx = measureCanvas.getContext("2d");
+    mctx.font = font;
+    let maxW = 0;
+    for (const line of lines) {
+      const w = mctx.measureText(line || " ").width;
+      if (w > maxW) maxW = w;
+    }
+
+    const padX = layer.bgEnabled ? Math.round(fontSize * 0.48) : 14;
+    const padY = layer.bgEnabled ? Math.round(fontSize * 0.34) : 12;
+    const width = Math.max(4, Math.ceil(maxW + padX * 2));
+    const height = Math.max(4, Math.ceil(lines.length * lineHeight + padY * 2));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+
+    if (layer.bgEnabled && (Number(layer.bgOpacity) || 0) > 0) {
+      const rad = Math.min(24, Math.round(fontSize * 0.28));
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, (Number(layer.bgOpacity) || 0) / 100));
+      ctx.fillStyle = layer.bgColor || "#000000";
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(0, 0, width, height, rad);
+      } else {
+        ctx.rect(0, 0, width, height);
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.font = font;
+    ctx.fillStyle = layer.textColor || "#ffffff";
+    ctx.textBaseline = "middle";
+    const align = layer.align === "left" || layer.align === "right" ? layer.align : "center";
+    ctx.textAlign = align;
+
+    if (!layer.bgEnabled || (Number(layer.bgOpacity) || 0) < 25) {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+      ctx.shadowBlur = Math.max(4, Math.round(fontSize * 0.16));
+      ctx.shadowOffsetY = 2;
+    }
+
+    const xPos = align === "left" ? padX : align === "right" ? width - padX : width / 2;
+    lines.forEach((line, idx) => {
+      const yPos = padY + idx * lineHeight + lineHeight / 2;
+      ctx.fillText(line, xPos, yPos);
+    });
+
+    return canvas.toDataURL("image/png");
+  }
+
+  function settingsForRender() {
+    if (!state.settings) return null;
+    const layers = Array.isArray(state.settings.layers) ? state.settings.layers : [];
+    return {
+      ...state.settings,
+      layers: layers.map((l) => {
+        if (l.type === "text" && l.enabled && (l.text || "").trim()) {
+          return { ...l, textPng: renderTextLayerPNG(l) };
+        }
+        return { ...l, textPng: "" };
+      })
+    };
+  }
+
+  function renderLayersUI() {
+    if (!state.settings) return;
+    if (!Array.isArray(state.settings.layers)) state.settings.layers = [];
+    const layers = state.settings.layers;
+
+    if (state.selectedLayerId && !layers.some((l) => l.id === state.selectedLayerId)) {
+      state.selectedLayerId = layers.length > 0 ? layers[0].id : null;
+    }
+
+    els.layersList.innerHTML = "";
+    if (layers.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "layers-empty";
+      empty.textContent = "Добавьте логотип, QR-код или текст — слои автоматически подстроятся под пропорции стены и сохранятся в пресетах.";
+      els.layersList.appendChild(empty);
+    } else {
+      layers.forEach((layer, idx) => {
+        const item = document.createElement("div");
+        item.className = "layer-item";
+        if (layer.id === state.selectedLayerId) item.classList.add("active");
+        if (!layer.enabled) item.classList.add("disabled-layer");
+        item.addEventListener("click", () => {
+          state.selectedLayerId = layer.id;
+          renderLayersUI();
+        });
+
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = Boolean(layer.enabled);
+        chk.title = "Включить или скрыть слой";
+        chk.addEventListener("click", (e) => e.stopPropagation());
+        chk.addEventListener("change", () => {
+          layer.enabled = chk.checked;
+          onSettingsChanged(true);
+        });
+        item.appendChild(chk);
+
+        item.appendChild(createLucideIcon(layer.type === "image" ? ICONS.image : ICONS.type, "icon-xs"));
+
+        const name = document.createElement("span");
+        name.className = "layer-item-name";
+        name.textContent = layer.name || (layer.type === "image" ? "Изображение" : "Текст");
+        item.appendChild(name);
+
+        const actions = document.createElement("div");
+        actions.className = "layer-item-actions";
+        actions.addEventListener("click", (e) => e.stopPropagation());
+
+        if (layers.length > 1) {
+          const upBtn = document.createElement("button");
+          upBtn.type = "button";
+          upBtn.className = "btn-icon btn-icon-xs";
+          upBtn.title = "Поднять слой";
+          upBtn.disabled = idx === 0;
+          upBtn.appendChild(createLucideIcon(ICONS.arrowUp, "icon-xs"));
+          upBtn.addEventListener("click", () => {
+            [layers[idx - 1], layers[idx]] = [layers[idx], layers[idx - 1]];
+            onSettingsChanged(true);
+          });
+          actions.appendChild(upBtn);
+
+          const downBtn = document.createElement("button");
+          downBtn.type = "button";
+          downBtn.className = "btn-icon btn-icon-xs";
+          downBtn.title = "Опустить слой";
+          downBtn.disabled = idx === layers.length - 1;
+          downBtn.appendChild(createLucideIcon(ICONS.arrowDown, "icon-xs"));
+          downBtn.addEventListener("click", () => {
+            [layers[idx + 1], layers[idx]] = [layers[idx], layers[idx + 1]];
+            onSettingsChanged(true);
+          });
+          actions.appendChild(downBtn);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-icon btn-icon-xs btn-icon-danger";
+        delBtn.title = "Удалить слой";
+        delBtn.appendChild(createLucideIcon(ICONS.trash, "icon-xs"));
+        delBtn.addEventListener("click", () => {
+          layers.splice(idx, 1);
+          if (state.selectedLayerId === layer.id) {
+            state.selectedLayerId = layers.length > 0 ? layers[Math.max(0, idx - 1)].id : null;
+          }
+          onSettingsChanged(true);
+        });
+        actions.appendChild(delBtn);
+
+        item.appendChild(actions);
+        els.layersList.appendChild(item);
+      });
+    }
+
+    const sel = getSelectedLayer();
+    els.layerEditor.hidden = !sel;
+    if (!sel) return;
+
+    const isImg = sel.type === "image";
+    els.layerImageFields.hidden = !isImg;
+    els.layerTextFields.hidden = isImg;
+
+    if (isImg) {
+      els.layerImagePathText.textContent = sel.imagePath || "Файл не выбран";
+      els.layerImagePathText.title = sel.imagePath || "";
+      els.layerScaleInput.value = sel.scale ?? 35;
+      els.layerScaleVal.textContent = `${sel.scale ?? 35}%`;
+    } else {
+      if (els.layerTextInput.value !== (sel.text || "")) {
+        els.layerTextInput.value = sel.text || "";
+      }
+      els.layerFontSelect.value = sel.fontFamily || "Montserrat";
+      els.layerFontSizeInput.value = sel.fontSize ?? 56;
+      els.layerFontSizeVal.textContent = `${sel.fontSize ?? 56} px`;
+      els.layerTextColorInput.value = sel.textColor || "#ffffff";
+      els.layerBoldInput.checked = Boolean(sel.bold);
+      els.layerAlignBtns.forEach((b) => b.classList.toggle("active", b.dataset.align === (sel.align || "center")));
+      els.layerBgEnabledInput.checked = Boolean(sel.bgEnabled);
+      els.layerBgColorInput.value = sel.bgColor || "#000000";
+      els.layerBgOpacityRow.hidden = !sel.bgEnabled;
+      els.layerBgOpacityInput.value = sel.bgOpacity ?? 65;
+      els.layerBgOpacityVal.textContent = `${sel.bgOpacity ?? 65}%`;
+    }
+
+    els.layerXInput.value = sel.x ?? 96;
+    els.layerXVal.textContent = `${sel.x ?? 96}%`;
+    els.layerYInput.value = sel.y ?? 50;
+    els.layerYVal.textContent = `${sel.y ?? 50}%`;
+    els.layerOpacityInput.value = sel.opacity ?? 100;
+    els.layerOpacityVal.textContent = `${sel.opacity ?? 100}%`;
+
+    updateAllRangeFills();
+    requestAnimationFrame(updateSegmentedIndicators);
   }
 
   function updatePresetButtons() {
@@ -535,6 +832,7 @@
     updateEncoderBadge();
 
     els.startJobLabel.textContent = s.mode === "concat" ? "Склеить в один файл" : "Конвертировать";
+    renderLayersUI();
     updatePresetButtons();
     updateSingleFileBar();
     updateAllRangeFills();
@@ -594,7 +892,7 @@
         body: JSON.stringify({
           path: file.path,
           time: state.previewTime,
-          settings: state.settings
+          settings: settingsForRender()
         })
       });
       if (!res.ok) {
@@ -645,7 +943,7 @@
         body: JSON.stringify({
           path: file.path,
           time: state.previewTime,
-          settings: state.settings
+          settings: settingsForRender()
         })
       });
       if (!res.ok) {
@@ -1076,7 +1374,7 @@
           sourcePath: state.sourcePath,
           isDir: state.isDir,
           files: selected,
-          settings: state.settings
+          settings: settingsForRender()
         })
       });
     } catch (err) {
@@ -1471,6 +1769,176 @@
       });
     });
 
+    els.addImageLayerBtn.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/dialog/image", {
+          method: "POST",
+          body: JSON.stringify({ title: "Выберите картинку, логотип или QR-код" })
+        });
+        if (!res.path) return;
+        const base = res.path.split(/[\\/]/).pop() || "Изображение";
+        const id = `layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        if (!Array.isArray(state.settings.layers)) state.settings.layers = [];
+        state.settings.layers.push({
+          id,
+          type: "image",
+          enabled: true,
+          name: base,
+          imagePath: res.path,
+          x: 96,
+          y: 50,
+          scale: 35,
+          opacity: 100
+        });
+        state.selectedLayerId = id;
+        onSettingsChanged(true);
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+
+    els.addTextLayerBtn.addEventListener("click", () => {
+      const id = `layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      if (!Array.isArray(state.settings.layers)) state.settings.layers = [];
+      state.settings.layers.push({
+        id,
+        type: "text",
+        enabled: true,
+        name: "Текст акции",
+        text: "Текст акции",
+        fontFamily: "Montserrat",
+        fontSize: 56,
+        textColor: "#ffffff",
+        bgEnabled: true,
+        bgColor: "#000000",
+        bgOpacity: 65,
+        bold: true,
+        align: "center",
+        x: 96,
+        y: 50,
+        scale: 100,
+        opacity: 100
+      });
+      state.selectedLayerId = id;
+      onSettingsChanged(true);
+    });
+
+    els.changeLayerImageBtn.addEventListener("click", async () => {
+      const sel = getSelectedLayer();
+      if (!sel || sel.type !== "image") return;
+      try {
+        const res = await api("/api/dialog/image", {
+          method: "POST",
+          body: JSON.stringify({ title: "Выберите изображение для слоя" })
+        });
+        if (!res.path) return;
+        sel.imagePath = res.path;
+        sel.name = res.path.split(/[\\/]/).pop() || "Изображение";
+        onSettingsChanged(true);
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+
+    els.layerScaleInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.scale = Number(els.layerScaleInput.value);
+      onSettingsChanged(true);
+    });
+    els.layerTextInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.text = els.layerTextInput.value;
+      const firstLine = sel.text.trim().split(/\r?\n/)[0] || "Текст";
+      sel.name = firstLine.slice(0, 28);
+      onSettingsChanged(true);
+    });
+    els.layerFontSelect.addEventListener("change", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.fontFamily = els.layerFontSelect.value;
+      onSettingsChanged(true);
+    });
+    els.layerFontSizeInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.fontSize = Number(els.layerFontSizeInput.value);
+      onSettingsChanged(true);
+    });
+    els.layerTextColorInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.textColor = els.layerTextColorInput.value;
+      onSettingsChanged(true);
+    });
+    els.layerBoldInput.addEventListener("change", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.bold = els.layerBoldInput.checked;
+      onSettingsChanged(true);
+    });
+    els.layerAlignBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sel = getSelectedLayer();
+        if (!sel) return;
+        sel.align = btn.dataset.align;
+        onSettingsChanged(true);
+      });
+    });
+    els.layerBgEnabledInput.addEventListener("change", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.bgEnabled = els.layerBgEnabledInput.checked;
+      onSettingsChanged(true);
+    });
+    els.layerBgColorInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.bgColor = els.layerBgColorInput.value;
+      onSettingsChanged(true);
+    });
+    els.layerBgOpacityInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.bgOpacity = Number(els.layerBgOpacityInput.value);
+      onSettingsChanged(true);
+    });
+    els.layerXInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.x = Number(els.layerXInput.value);
+      onSettingsChanged(true);
+    });
+    els.layerQxBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sel = getSelectedLayer();
+        if (!sel) return;
+        sel.x = Number(btn.dataset.qx);
+        onSettingsChanged(true);
+      });
+    });
+    els.layerYInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.y = Number(els.layerYInput.value);
+      onSettingsChanged(true);
+    });
+    els.layerQyBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sel = getSelectedLayer();
+        if (!sel) return;
+        sel.y = Number(btn.dataset.qy);
+        onSettingsChanged(true);
+      });
+    });
+    els.layerOpacityInput.addEventListener("input", () => {
+      const sel = getSelectedLayer();
+      if (!sel) return;
+      sel.opacity = Number(els.layerOpacityInput.value);
+      onSettingsChanged(true);
+    });
+
     els.selectAllBtn.addEventListener("click", () => {
       state.files.forEach((f) => { f.selected = true; });
       renderFilesView();
@@ -1685,6 +2153,7 @@
   }
 
   async function init() {
+    preloadBundledFonts();
     initRangeSteppers();
     initSegmentedIndicators();
     window.addEventListener("resize", () => requestAnimationFrame(updateSegmentedIndicators));

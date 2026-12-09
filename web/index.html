@@ -163,6 +163,14 @@
             </svg>
             <span>Фон</span>
           </button>
+          <button type="button" role="tab" aria-selected="false" class="rail-btn" data-rail-tab="layers">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/>
+              <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>
+              <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>
+            </svg>
+            <span>Слои</span>
+          </button>
           <button type="button" role="tab" aria-selected="false" class="rail-btn" data-rail-tab="output">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/>
@@ -258,7 +266,149 @@
               </div>
             </section>
 
-            <!-- Tab 2: Output & Transitions -->
+            <!-- Tab 2: Overlay Layers (Image / QR / Text) -->
+            <section id="tabLayers" class="tool-section" role="tabpanel" aria-label="Слои поверх видео" hidden>
+              <h2 class="section-title">Слои поверх видео</h2>
+
+              <div class="field-group">
+                <div class="row-gap">
+                  <button type="button" id="addImageLayerBtn" class="btn btn-secondary grow">
+                    <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
+                      <circle cx="9" cy="9" r="2"/>
+                      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+                    </svg>
+                    <span>+ Картинка</span>
+                  </button>
+                  <button type="button" id="addTextLayerBtn" class="btn btn-secondary grow">
+                    <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+                      <polyline points="4 7 4 4 20 4 20 7"/>
+                      <line x1="9" x2="15" y1="20" y2="20"/>
+                      <line x1="12" x2="12" y1="4" y2="20"/>
+                    </svg>
+                    <span>+ Текст</span>
+                  </button>
+                </div>
+                <div id="layersList" class="layers-list"></div>
+              </div>
+
+              <div id="layerEditor" class="layer-editor" hidden>
+                <div id="layerImageFields" class="field-group" hidden>
+                  <div class="row-between">
+                    <span class="field-label">Файл изображения</span>
+                    <button type="button" id="changeLayerImageBtn" class="btn btn-xs btn-secondary">Заменить…</button>
+                  </div>
+                  <div id="layerImagePathText" class="mono muted layer-path-text"></div>
+                  <div class="slider-row">
+                    <div class="row-between">
+                      <label for="layerScaleInput">Размер (высота)</label>
+                      <code id="layerScaleVal" class="mono">35%</code>
+                    </div>
+                    <input type="range" id="layerScaleInput" min="5" max="100" step="1" value="35">
+                  </div>
+                </div>
+
+                <div id="layerTextFields" class="field-group" hidden>
+                  <label for="layerTextInput">Текст</label>
+                  <textarea id="layerTextInput" class="input layer-textarea" rows="3" placeholder="Введите текст…"></textarea>
+
+                  <div class="slider-row">
+                    <label for="layerFontSelect">Шрифт</label>
+                    <select id="layerFontSelect" class="input">
+                      <optgroup label="Встроенные (для видео и экрана)">
+                        <option value="Montserrat">Montserrat — современный рекламный</option>
+                        <option value="Oswald">Oswald — узкий спортивный</option>
+                        <option value="Russo One">Russo One — мощный заголовок</option>
+                        <option value="Rubik">Rubik — мягкий читаемый</option>
+                      </optgroup>
+                      <optgroup label="Системные">
+                        <option value="system">Системный (без засечек)</option>
+                        <option value="Impact">Impact</option>
+                        <option value="Arial">Arial</option>
+                        <option value="Georgia">Georgia (с засечками)</option>
+                      </optgroup>
+                    </select>
+                  </div>
+
+                  <div class="slider-row">
+                    <div class="row-between">
+                      <label for="layerFontSizeInput">Размер шрифта</label>
+                      <code id="layerFontSizeVal" class="mono">56 px</code>
+                    </div>
+                    <input type="range" id="layerFontSizeInput" min="20" max="180" step="2" value="56">
+                  </div>
+
+                  <div class="row-between nowrap-row">
+                    <div class="row-gap nowrap-row">
+                      <input type="color" id="layerTextColorInput" value="#ffffff" aria-label="Цвет текста">
+                      <label class="check-label" for="layerBoldInput">
+                        <input type="checkbox" id="layerBoldInput" checked>
+                        <span>Жирный</span>
+                      </label>
+                    </div>
+                    <div class="segmented seg-compact" role="group" aria-label="Выравнивание текста">
+                      <button type="button" class="seg-btn layer-align-btn" data-align="left">Лево</button>
+                      <button type="button" class="seg-btn layer-align-btn active" data-align="center">Центр</button>
+                      <button type="button" class="seg-btn layer-align-btn" data-align="right">Право</button>
+                    </div>
+                  </div>
+
+                  <div class="row-between nowrap-row">
+                    <label class="check-label" for="layerBgEnabledInput">
+                      <input type="checkbox" id="layerBgEnabledInput" checked>
+                      <span>Подложка за текстом</span>
+                    </label>
+                    <input type="color" id="layerBgColorInput" value="#000000" aria-label="Цвет подложки">
+                  </div>
+
+                  <div id="layerBgOpacityRow" class="slider-row">
+                    <div class="row-between">
+                      <label for="layerBgOpacityInput">Плотность подложки</label>
+                      <code id="layerBgOpacityVal" class="mono">65%</code>
+                    </div>
+                    <input type="range" id="layerBgOpacityInput" min="0" max="100" step="5" value="65">
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <div class="slider-row">
+                    <div class="row-between">
+                      <label for="layerXInput">Позиция X</label>
+                      <code id="layerXVal" class="mono">96%</code>
+                    </div>
+                    <input type="range" id="layerXInput" min="0" max="100" step="1" value="96">
+                    <div class="row-gap quick-pos-row">
+                      <button type="button" class="btn btn-xs btn-secondary grow layer-qx-btn" data-qx="4">Слева</button>
+                      <button type="button" class="btn btn-xs btn-secondary grow layer-qx-btn" data-qx="50">Центр</button>
+                      <button type="button" class="btn btn-xs btn-secondary grow layer-qx-btn" data-qx="96">Справа</button>
+                    </div>
+                  </div>
+
+                  <div class="slider-row">
+                    <div class="row-between">
+                      <label for="layerYInput">Позиция Y</label>
+                      <code id="layerYVal" class="mono">50%</code>
+                    </div>
+                    <input type="range" id="layerYInput" min="0" max="100" step="1" value="50">
+                    <div class="row-gap quick-pos-row">
+                      <button type="button" class="btn btn-xs btn-secondary grow layer-qy-btn" data-qy="8">Верх</button>
+                      <button type="button" class="btn btn-xs btn-secondary grow layer-qy-btn" data-qy="50">Центр</button>
+                      <button type="button" class="btn btn-xs btn-secondary grow layer-qy-btn" data-qy="92">Низ</button>
+                    </div>
+                  </div>
+
+                  <div class="slider-row">
+                    <div class="row-between">
+                      <label for="layerOpacityInput">Прозрачность</label>
+                      <code id="layerOpacityVal" class="mono">100%</code>
+                    </div>
+                    <input type="range" id="layerOpacityInput" min="0" max="100" step="5" value="100">
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Tab 3: Output & Transitions -->
             <section id="tabOutput" class="tool-section" role="tabpanel" aria-label="Стыки и сохранение" hidden>
               <h2 class="section-title">Стыки и сохранение</h2>
 

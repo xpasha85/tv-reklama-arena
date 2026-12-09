@@ -190,6 +190,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/presets/{name}", s.handleDeletePreset)
 	s.mux.HandleFunc("POST /api/dialog/folder", s.handleDialogFolder)
 	s.mux.HandleFunc("POST /api/dialog/file", s.handleDialogFile)
+	s.mux.HandleFunc("POST /api/dialog/image", s.handleDialogImage)
 	s.mux.HandleFunc("POST /api/reveal", s.handleReveal)
 	s.mux.HandleFunc("POST /api/scan", s.handleScan)
 	s.mux.HandleFunc("POST /api/preview/frame", s.handlePreviewFrame)
@@ -472,6 +473,19 @@ func (s *Server) handleDialogFile(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	p, err := dialog.PickFile(body.Title)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"path": p})
+}
+
+func (s *Server) handleDialogImage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title string `json:"title"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	p, err := dialog.PickImage(body.Title)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -11,3 +11,8 @@ func PickFolder(title string) (string, error) {
 func PickFile(title string) (string, error) {
 	return pickFile(title)
 }
+
+// PickImage opens a native OS image file selection dialog.
+func PickImage(title string) (string, error) {
+	return pickImage(title)
+}

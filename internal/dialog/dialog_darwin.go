@@ -25,6 +25,14 @@ func pickFile(title string) (string, error) {
 	return runOsaScript(script)
 }
 
+func pickImage(title string) (string, error) {
+	if title == "" {
+		title = "Выберите изображение (PNG, JPG, WebP)"
+	}
+	script := fmt.Sprintf(`POSIX path of (choose file of type {"png", "jpg", "jpeg", "webp", "bmp"} with prompt %q)`, title)
+	return runOsaScript(script)
+}
+
 func runOsaScript(script string) (string, error) {
 	cmd := exec.Command("osascript", "-e", script)
 	var out, errBuf bytes.Buffer
