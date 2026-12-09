@@ -38,6 +38,8 @@
     checkCircle: ["circle:12:12:10", "m9 12 2 2 4-4"],
     alertCircle: ["circle:12:12:10", "M12 8v4", "M12 16h.01"],
     infoCircle: ["circle:12:12:10", "M12 16v-4", "M12 8h.01"],
+    minus: ["M5 12h14"],
+    plus: ["M5 12h14", "M12 5v14"],
     folderOpen: [
       "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
     ]
@@ -273,6 +275,69 @@
     } catch (err) {
       showBanner(err.message, "error");
     }
+  }
+
+  function initRangeSteppers() {
+    document.querySelectorAll('.tool-scroll input[type="range"]').forEach((input) => {
+      if (input.parentElement && input.parentElement.classList.contains("range-stepper")) return;
+      const wrap = document.createElement("div");
+      wrap.className = "range-stepper";
+      input.parentNode.insertBefore(wrap, input);
+
+      const stepBy = (dir) => {
+        if (input.disabled) return;
+        const step = Number(input.step) || 1;
+        const min = input.min !== "" ? Number(input.min) : -Infinity;
+        const max = input.max !== "" ? Number(input.max) : Infinity;
+        const cur = Number(input.value) || 0;
+        const decimals = (String(input.step).split(".")[1] || "").length;
+        const next = Math.max(min, Math.min(max, Number((cur + dir * step).toFixed(decimals))));
+        if (next === cur) return;
+        input.value = String(next);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+
+      const makeBtn = (dir, icon, label) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "range-step-btn";
+        btn.setAttribute("aria-label", label);
+        btn.title = label;
+        btn.appendChild(createLucideIcon(icon));
+
+        let holdTimer = null;
+        let repeatTimer = null;
+        const stopHold = () => {
+          clearTimeout(holdTimer);
+          clearInterval(repeatTimer);
+          holdTimer = null;
+          repeatTimer = null;
+        };
+
+        btn.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          stepBy(dir);
+          holdTimer = setTimeout(() => {
+            repeatTimer = setInterval(() => stepBy(dir), 75);
+          }, 380);
+        });
+        btn.addEventListener("pointerup", stopHold);
+        btn.addEventListener("pointerleave", stopHold);
+        btn.addEventListener("pointercancel", stopHold);
+        btn.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            stepBy(dir);
+          }
+        });
+        return btn;
+      };
+
+      wrap.appendChild(makeBtn(-1, ICONS.minus, "Уменьшить"));
+      wrap.appendChild(input);
+      wrap.appendChild(makeBtn(1, ICONS.plus, "Увеличить"));
+    });
   }
 
   function updateAllRangeFills() {
@@ -1620,6 +1685,7 @@
   }
 
   async function init() {
+    initRangeSteppers();
     initSegmentedIndicators();
     window.addEventListener("resize", () => requestAnimationFrame(updateSegmentedIndicators));
     bindEvents();
