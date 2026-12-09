@@ -1,0 +1,79 @@
+name: Release Windows Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Run tests
+        run: |
+          go vet ./...
+          go test ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build Windows executable
+        run: |
+          chmod +x scripts/build-windows.sh
+          ./scripts/build-windows.sh "${{ steps.ver.outputs.tag }}"
+
+      - name: Bundle static FFmpeg for Windows
+        run: |
+          curl -fSL -o /tmp/ffmpeg-win64.zip \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          unzip -j /tmp/ffmpeg-win64.zip "*/bin/ffmpeg.exe" "*/bin/ffprobe.exe" -d dist/ArenaConverter/bin
+          rm -f /tmp/ffmpeg-win64.zip
+          (cd dist && zip -r9 "../ArenaConverter-windows-full.zip" ArenaConverter)
+          cp dist/ArenaConverter/ArenaConverter.exe ./ArenaConverter.exe
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          NOTES=$(cat <<'EOF'
+          ### Установка на Windows (первый запуск)
+          1. Скачайте **ArenaConverter-windows-full.zip** и распакуйте в любую папку.
+          2. Запустите **ArenaConverter.exe** — интерфейс откроется в браузере, значок появится в системном трее.
+
+          ### Обновление
+          Если программа уже установлена, нажмите на версию в правом верхнем углу (или в меню трея → «Проверить обновления») — скачается только `ArenaConverter.exe` без повторной загрузки FFmpeg.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ArenaConverter-windows-full.zip ArenaConverter.exe --clobber
+          else
+            gh release create "$TAG" ArenaConverter-windows-full.zip ArenaConverter.exe \
+              --title "Arena Converter $TAG" \
+              --notes "$NOTES"
+          fi
