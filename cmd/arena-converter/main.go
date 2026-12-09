@@ -15,9 +15,13 @@ import (
 	"arena-converter/internal/config"
 	"arena-converter/internal/media"
 	"arena-converter/internal/server"
+	"arena-converter/internal/tray"
 )
 
 const defaultAddr = "127.0.0.1:17842"
+
+// appVersion is overridden at release build time via -ldflags "-X main.appVersion=v1.0.0".
+var appVersion = "dev"
 
 func main() {
 	noBrowserFlag := flag.Bool("no-browser", false, "do not auto-open browser")
@@ -54,6 +58,7 @@ func main() {
 	}
 
 	srv := server.New(store, bins)
+	srv.SetVersion(appVersion)
 	defer srv.Close()
 
 	httpSrv := &http.Server{
@@ -76,16 +81,40 @@ func main() {
 		}()
 	}
 
+	appCtx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 
-	select {
-	case <-sigCh:
-	case err := <-errCh:
-		if err != nil {
-			log.Fatalf("ошибка HTTP-сервера: %v", err)
+	go func() {
+		select {
+		case <-sigCh:
+			cancelApp()
+		case err := <-errCh:
+			if err != nil {
+				log.Printf("ошибка HTTP-сервера: %v", err)
+			}
+			cancelApp()
+		case <-appCtx.Done():
 		}
-	}
+	}()
+
+	tray.Run(appCtx, tray.Callbacks{
+		Tooltip: "Arena Converter (" + appVersion + ")",
+		OnOpen: func() {
+			_ = openBrowser(baseURL)
+		},
+		OnCheckUpdate: func() {
+			_ = openBrowser(baseURL + "/?checkUpdate=1")
+		},
+		CanQuit: func() bool {
+			return !srv.IsJobRunning()
+		},
+		OnQuit: func() {
+			cancelApp()
+		},
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
