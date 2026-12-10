@@ -3,79 +3,182 @@
 package dialog
 
 import (
-	"bytes"
 	"fmt"
-	"os/exec"
-	"strings"
+	"runtime"
 	"syscall"
+	"unicode/utf16"
+	"unsafe"
 )
+
+const (
+	coinitApartmentThreaded = 0x2
+
+	ofnNoChangeDir   = 0x00000008
+	ofnPathMustExist = 0x00000800
+	ofnFileMustExist = 0x00001000
+	ofnExplorer      = 0x00080000
+
+	bifReturnOnlyFsDirs = 0x0001
+	bifEditBox          = 0x0010
+	bifNewDialogStyle   = 0x0040
+)
+
+var (
+	comdlg32 = syscall.NewLazyDLL("comdlg32.dll")
+	shell32  = syscall.NewLazyDLL("shell32.dll")
+	ole32    = syscall.NewLazyDLL("ole32.dll")
+
+	procGetOpenFileNameW     = comdlg32.NewProc("GetOpenFileNameW")
+	procCommDlgExtendedError = comdlg32.NewProc("CommDlgExtendedError")
+	procSHBrowseForFolderW   = shell32.NewProc("SHBrowseForFolderW")
+	procSHGetPathFromIDListW = shell32.NewProc("SHGetPathFromIDListW")
+	procCoInitializeEx       = ole32.NewProc("CoInitializeEx")
+	procCoUninitialize       = ole32.NewProc("CoUninitialize")
+	procCoTaskMemFree        = ole32.NewProc("CoTaskMemFree")
+)
+
+type openFileNameW struct {
+	lStructSize       uint32
+	hwndOwner         uintptr
+	hInstance         uintptr
+	lpstrFilter       *uint16
+	lpstrCustomFilter *uint16
+	nMaxCustFilter    uint32
+	nFilterIndex      uint32
+	lpstrFile         *uint16
+	nMaxFile          uint32
+	lpstrFileTitle    *uint16
+	nMaxFileTitle     uint32
+	lpstrInitialDir   *uint16
+	lpstrTitle        *uint16
+	flags             uint32
+	nFileOffset       uint16
+	nFileExtension    uint16
+	lpstrDefExt       *uint16
+	lCustData         uintptr
+	lpfnHook          uintptr
+	lpTemplateName    *uint16
+	pvReserved        uintptr
+	dwReserved        uint32
+	flagsEx           uint32
+}
+
+type browseInfoW struct {
+	hwndOwner      uintptr
+	pidlRoot       uintptr
+	pszDisplayName *uint16
+	lpszTitle      *uint16
+	ulFlags        uint32
+	lpfn           uintptr
+	lParam         uintptr
+	iImage         int32
+}
 
 func pickFolder(title string) (string, error) {
 	if title == "" {
 		title = "Выберите папку с видео"
 	}
-	safeTitle := strings.ReplaceAll(title, "'", "''")
-	// shortcut: FolderBrowserDialog uses classic tree view on PowerShell 5.1; upgrade to COM IFileOpenDialog if Vista picker is needed.
-	script := fmt.Sprintf(`[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true
-$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-$dlg.Description = '%s'
-$dlg.ShowNewFolderButton = $true
-if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
-  [Console]::Out.Write($dlg.SelectedPath)
-}
-$owner.Dispose()`, safeTitle)
-	return runPowerShell(script)
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
+	if hr == 0 || hr == 1 {
+		defer procCoUninitialize.Call()
+	}
+
+	titlePtr, err := syscall.UTF16PtrFromString(title)
+	if err != nil {
+		return "", err
+	}
+	var displayBuf [260]uint16
+	bi := browseInfoW{
+		pszDisplayName: &displayBuf[0],
+		lpszTitle:      titlePtr,
+		ulFlags:        bifReturnOnlyFsDirs | bifNewDialogStyle | bifEditBox,
+	}
+
+	pidl, _, _ := procSHBrowseForFolderW.Call(uintptr(unsafe.Pointer(&bi)))
+	runtime.KeepAlive(titlePtr)
+	if pidl == 0 {
+		return "", nil
+	}
+	defer procCoTaskMemFree.Call(pidl)
+
+	var pathBuf [32768]uint16
+	ok, _, _ := procSHGetPathFromIDListW.Call(pidl, uintptr(unsafe.Pointer(&pathBuf[0])))
+	if ok == 0 {
+		return "", fmt.Errorf("не удалось получить путь выбранной папки")
+	}
+	return syscall.UTF16ToString(pathBuf[:]), nil
 }
 
 func pickFile(title string) (string, error) {
 	if title == "" {
 		title = "Выберите видеофайл"
 	}
-	safeTitle := strings.ReplaceAll(title, "'", "''")
-	script := fmt.Sprintf(`[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true
-$dlg = New-Object System.Windows.Forms.OpenFileDialog
-$dlg.Title = '%s'
-$dlg.Filter = 'Видеофайлы|*.mp4;*.mov;*.mkv;*.avi;*.webm|Все файлы|*.*'
-if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
-  [Console]::Out.Write($dlg.FileName)
-}
-$owner.Dispose()`, safeTitle)
-	return runPowerShell(script)
+	return openFileDialog(title,
+		"Видеофайлы (*.mp4, *.mov, *.mkv, *.avi, *.webm)", "*.mp4;*.mov;*.mkv;*.avi;*.webm",
+		"Все файлы (*.*)", "*.*",
+	)
 }
 
 func pickImage(title string) (string, error) {
 	if title == "" {
 		title = "Выберите изображение"
 	}
-	safeTitle := strings.ReplaceAll(title, "'", "''")
-	script := fmt.Sprintf(`[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true
-$dlg = New-Object System.Windows.Forms.OpenFileDialog
-$dlg.Title = '%s'
-$dlg.Filter = 'Изображения|*.png;*.jpg;*.jpeg;*.webp;*.bmp|Все файлы|*.*'
-if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
-  [Console]::Out.Write($dlg.FileName)
-}
-$owner.Dispose()`, safeTitle)
-	return runPowerShell(script)
+	return openFileDialog(title,
+		"Изображения (*.png, *.jpg, *.webp, *.bmp)", "*.png;*.jpg;*.jpeg;*.webp;*.bmp",
+		"Все файлы (*.*)", "*.*",
+	)
 }
 
-func runPowerShell(script string) (string, error) {
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	var out, errBuf bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("powershell dialog: %w: %s", err, strings.TrimSpace(errBuf.String()))
+func openFileDialog(title string, filterPairs ...string) (string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
+	if hr == 0 || hr == 1 {
+		defer procCoUninitialize.Call()
 	}
-	return strings.TrimSpace(out.String()), nil
+
+	titlePtr, err := syscall.UTF16PtrFromString(title)
+	if err != nil {
+		return "", err
+	}
+	filterBuf := encodeNullSeparatedUTF16(filterPairs...)
+	fileBuf := make([]uint16, 32768)
+
+	ofn := openFileNameW{
+		lStructSize: uint32(unsafe.Sizeof(openFileNameW{})),
+		lpstrFilter: &filterBuf[0],
+		nFilterIndex: 1,
+		lpstrFile:   &fileBuf[0],
+		nMaxFile:    uint32(len(fileBuf)),
+		lpstrTitle:  titlePtr,
+		flags:       ofnExplorer | ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir,
+	}
+
+	ok, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	runtime.KeepAlive(titlePtr)
+	runtime.KeepAlive(filterBuf)
+
+	if ok == 0 {
+		cdErr, _, _ := procCommDlgExtendedError.Call()
+		if cdErr == 0 {
+			return "", nil
+		}
+		return "", fmt.Errorf("ошибка диалога выбора файла (код 0x%x)", cdErr)
+	}
+	return syscall.UTF16ToString(fileBuf), nil
+}
+
+func encodeNullSeparatedUTF16(parts ...string) []uint16 {
+	var out []uint16
+	for _, s := range parts {
+		out = append(out, utf16.Encode([]rune(s))...)
+		out = append(out, 0)
+	}
+	out = append(out, 0)
+	return out
 }
