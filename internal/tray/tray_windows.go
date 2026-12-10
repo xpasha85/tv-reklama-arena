@@ -103,7 +103,7 @@ type notifyIconDataW struct {
 	uFlags           uint32
 	uCallbackMessage uint32
 	hIcon            uintptr
-	szTip            [128]uint16
+	szTip            [64]uint16
 }
 
 var (
