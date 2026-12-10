@@ -506,7 +506,14 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "FFmpeg не установлен")
 		return
 	}
-	files, isDir, err := media.Scan(r.Context(), bins.FFprobe, body.Path)
+	files, isDir, err := media.ScanWithProgress(r.Context(), bins.FFprobe, body.Path, func(done, total int) {
+		s.broadcastEvent(media.JobEvent{
+			Type:    "scan_progress",
+			Index:   done,
+			Total:   total,
+			Message: fmt.Sprintf("Анализ видео: %d из %d…", done, total),
+		})
+	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -1573,6 +1573,32 @@ progress {
   margin-top: 2px;
 }
 
+@keyframes spin-360 {
+  to { transform: rotate(360deg); }
+}
+
+.spinning {
+  animation: spin-360 0.8s linear infinite;
+}
+
+.scan-loading-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.scan-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin-360 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
 /* Update badge & lightweight modals */
 .update-btn {
   height: 30px;

@@ -1328,6 +1328,20 @@
     if (!path || !path.trim()) return;
     showBanner("");
     els.scanBtn.disabled = true;
+    els.pickFileBtn.disabled = true;
+    els.pickFolderBtn.disabled = true;
+    const scanIcon = els.scanBtn.querySelector(".icon");
+    if (scanIcon) scanIcon.classList.add("spinning");
+
+    state.scanning = true;
+    els.studioMain.classList.remove("mode-single");
+    els.singleFileBar.hidden = true;
+    els.queuePanel.hidden = false;
+    els.tableWrapper.hidden = false;
+    els.queueTitle.textContent = "Сканирование…";
+    els.selectionSummary.textContent = "Анализ видеофайлов…";
+    els.filesTbody.innerHTML = `<tr class="empty-row"><td colspan="8"><div class="scan-loading-cell"><span class="scan-spinner" aria-hidden="true"></span><span id="scanStatusText">Поиск и анализ видеофайлов…</span></div></td></tr>`;
+
     try {
       const data = await api("/api/scan", {
         method: "POST",
@@ -1346,9 +1360,14 @@
         showBanner("В выбранной папке не найдено поддерживаемых видеофайлов.", "info");
       }
     } catch (err) {
+      renderFilesView();
       showBanner(err.message, "error");
     } finally {
+      state.scanning = false;
       els.scanBtn.disabled = false;
+      els.pickFileBtn.disabled = false;
+      els.pickFolderBtn.disabled = false;
+      if (scanIcon) scanIcon.classList.remove("spinning");
     }
   }
 
@@ -1395,6 +1414,15 @@
         return;
       }
 
+      if (ev.type === "scan_progress") {
+        if (state.scanning) {
+          const msg = ev.message || `Анализ видео: ${ev.index || 0} из ${ev.total || 0}…`;
+          const el = document.getElementById("scanStatusText");
+          if (el) el.textContent = msg;
+          els.selectionSummary.textContent = msg;
+        }
+        return;
+      }
       if (ev.type === "update_progress") {
         els.updateModal.hidden = false;
         els.updateProgressWrap.hidden = false;

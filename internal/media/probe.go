@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -91,6 +93,8 @@ func ProbeFile(ctx context.Context, ffprobePath, filePath string) (FileInfo, err
 
 	cmd := exec.CommandContext(ctx, ffprobePath,
 		"-v", "quiet",
+		"-probesize", "5M",
+		"-analyzeduration", "2M",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
@@ -184,6 +188,11 @@ func ProbeFile(ctx context.Context, ffprobePath, filePath string) (FileInfo, err
 
 // Scan probes a single file or non-recursive directory of supported videos.
 func Scan(ctx context.Context, ffprobePath, inputPath string) ([]FileInfo, bool, error) {
+	return ScanWithProgress(ctx, ffprobePath, inputPath, nil)
+}
+
+// ScanWithProgress probes videos and reports (done, total) progress after each file.
+func ScanWithProgress(ctx context.Context, ffprobePath, inputPath string, onProgress func(done, total int)) ([]FileInfo, bool, error) {
 	inputPath = strings.TrimSpace(inputPath)
 	if inputPath == "" {
 		return nil, false, fmt.Errorf("укажите путь к папке или файлу")
@@ -234,10 +243,21 @@ func Scan(ctx context.Context, ffprobePath, inputPath string) ([]FileInfo, bool,
 
 	jobs := make(chan string, len(paths))
 	results := make(chan result, len(paths))
-	workers := 4
+	workers := runtime.NumCPU()
+	if workers < 4 {
+		workers = 4
+	} else if workers > 8 {
+		workers = 8
+	}
 	if len(paths) < workers {
 		workers = len(paths)
 	}
+
+	total := len(paths)
+	if onProgress != nil {
+		onProgress(0, total)
+	}
+	var doneCount atomic.Int64
 
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
@@ -247,6 +267,9 @@ func Scan(ctx context.Context, ffprobePath, inputPath string) ([]FileInfo, bool,
 			for p := range jobs {
 				fi, err := ProbeFile(ctx, ffprobePath, p)
 				results <- result{info: fi, err: err}
+				if onProgress != nil {
+					onProgress(int(doneCount.Add(1)), total)
+				}
 			}
 		}()
 	}
